@@ -13,7 +13,6 @@ sensitive values out of version control.
 | `_lib.sh` | Shared helpers for all hooks (input parsing, allow/ask/deny decisions, the held deny and the crash backstop, the quote-aware command scan, the `shell_words` tokeniser, path normalisation and the bounded directory probe) |
 | `api-failure-log.sh` | StopFailure: appends one slim record per turn that ended on an API error to `telemetry/api-failures.jsonl` |
 | `bash-guard.sh` | Enforces single-command-per-Bash-call discipline |
-| `reviewer-guard.sh` | Denies mutating git commands to read-only code-review agents |
 | `settings-edit-ask.sh` | Asks before a direct Edit/Write of `settings.json`, which is generated from `settings.json.tmpl` |
 | `secret-bash-guard.sh` | Denies a Bash command that would print a secret into context: screens every word of every pipeline stage, lists the directory of a recursive reader that prints contents, denies `cd` into a secret directory and shell command strings (`bash -c`, `eval`), and allows a secret fetch only into the vault (`$CLAUDE_SECRET_DIR`) |
 | `git-signing-ask.sh` | Asks before a Bash command overrides or removes git signing, in any key spelling; reads of the setting pass |
@@ -179,7 +178,10 @@ The compatibility shims `allow-permissions.sh`, `allow-write-permissions.sh` and
 `settings.json` hydrated before they were retired still registers them, so their guards (the reviewer git deny and
 the `settings.json` edit ask) are lost and each call reports a hook error until you run
 `bash scripts/apply-settings.sh`. Subagents inherit the allow rules on Claude Code 2.1.283 or later, so no hook
-re-implements them for subagents.
+re-implements them for subagents. `reviewer-guard.sh` is gone too: the code-review-suite plugin now ships and
+registers the guard that keeps its reviewer agents read-only, so install that plugin to keep it. A `settings.json`
+hydrated before then still registers the old name and reports a hook error on each Bash call until you run
+`bash scripts/apply-settings.sh`.
 
 ### 6. Install tools
 
