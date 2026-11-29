@@ -25,10 +25,11 @@ test_hook_registrations_no_agent_guard() {
     assert_equals "" "$(_hr_commands | grep -F agent-mode-guard.sh || true)" "agent-mode-guard.sh is not registered"
 }
 
-# test_hook_retired_names_gone: the three retired hook names are neither shipped nor registered.
+# test_hook_retired_names_gone: the retired hook names are neither shipped nor registered. reviewer-guard.sh moved
+# to the code-review-suite plugin, which ships and registers its own copy.
 test_hook_retired_names_gone() {
     local name
-    for name in allow-permissions.sh allow-write-permissions.sh agent-mode-guard.sh; do
+    for name in allow-permissions.sh allow-write-permissions.sh agent-mode-guard.sh reviewer-guard.sh; do
         if [[ -e "$REPO_ROOT/hooks/$name" ]]; then
             fail "$name is no longer shipped" "still present: hooks/$name"
         else

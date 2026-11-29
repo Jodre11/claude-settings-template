@@ -24,9 +24,9 @@ scripts and configuration. [README.md](README.md) has the detail on each layer.
 - **Safer routes** — `git-safer-route.sh` denies a forced branch delete, hard reset, forced clean or force push with
   the non-destructive equivalent; their native ask rules stay as the backstop. `gh-rerun-ask.sh` asks before a rerun
   unless a pull request triggered the run.
-- **Single-command Bash discipline is load-bearing** — `secret-bash-guard.sh` and `reviewer-guard.sh` screen every
-  word of every pipeline stage, which is only sound because `bash-guard.sh` denies every other compound form. Never
-  relax one without the other.
+- **Single-command Bash discipline is load-bearing** — `secret-bash-guard.sh` and the code-review-suite plugin's
+  `reviewer-guard.sh` screen every word of every pipeline stage, which is only sound because `bash-guard.sh` denies
+  every other compound form. Never relax one without the other.
 - **Generated files are guarded** — `tmpl-output-guard.sh` denies a direct edit of a hydrated output, and
   `settings-edit-ask.sh` asks before a direct edit of `settings.json`.
 
