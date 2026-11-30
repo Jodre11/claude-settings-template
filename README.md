@@ -23,9 +23,7 @@ sensitive values out of version control.
 | `secret-output-scrubber.sh` | Redacts secrets in tool output, keeping its shape, and raises the alarm; failed tool output: alarm only |
 | `secret-breach-alarm.sh` | Called by the scrubber on a detected leak: records the secret's class and source, never its value |
 | `secret-patterns.sh` | Sourced, not registered: the secret value shapes and path names every `secret-*` hook matches |
-| `session-init.sh` | Creates the session-scoped temp dir and, beside it, the secret vault; renames the tmux session, injects context, exports `CLAUDE_TEMP_DIR`/`CLAUDE_SESSION_ID`/`CLAUDE_SECRET_DIR` to Bash |
-| `session-topic-provisional.sh` | UserPromptSubmit: sets a quick heuristic tmux `@topic` (the window title) on the first prompt |
-| `session-topic.sh` | Stop: once per session, replaces the provisional `@topic` with a better guess from the first prompt and the cwd |
+| `session-init.sh` | Creates the session-scoped temp dir and, beside it, the secret vault; injects context, exports `CLAUDE_TEMP_DIR`/`CLAUDE_SESSION_ID`/`CLAUDE_SECRET_DIR` to Bash |
 | `handover-detect.sh` | SessionStart: sweeps consumed and stale handovers; injects nothing (you run `/rehydrate`) |
 | `temp-path-guard.sh` | Enforces session-scoped temp directory convention |
 | `tmpl-output-guard.sh` | Denies an Edit/Write of any file with a `<file>.tmpl` beside it (a hydrated output; edit the `.tmpl`, then run `hydrate.sh`). It is user-level, so it applies in every repo; `settings.json` is exempt |
@@ -33,8 +31,8 @@ sensitive values out of version control.
 ### Tests
 
 `bash tests/run.sh` runs every `tests/lib/test_*.sh` and `hooks/*.test.sh` suite, and fails if it finds none. It
-needs bash 4 or later (macOS's `/bin/bash` 3.2 is too old; use Homebrew's), plus `jq` and `tmux`. The `tests`
-workflow runs it on every push to `main`, every pull request into `main`, and on demand.
+needs bash 4 or later (macOS's `/bin/bash` 3.2 is too old; use Homebrew's), plus `jq`. The `tests` workflow runs it
+on every push to `main`, every pull request into `main`, and on demand.
 
 ### Scripts
 
@@ -44,9 +42,7 @@ workflow runs it on every push to `main`, every pull request into `main`, and on
 | `apply-settings.sh` | Re-apply template changes: `hydrate.sh --force`, then `setup-platform.sh` |
 | `aws-sso-preflight.sh` | Check SSO token validity before launching Claude Code |
 | `aws-sso-refresh.sh` | Smart AWS SSO login for `awsAuthRefresh` |
-| `derive-claude-slug.sh` | The tmux session and Claude session-title slug, shared by the dotfiles wrappers and `session-init.sh` |
 | `handover-path.sh` | Resolves the handover-artifact path for the cwd (main-worktree root or cwd key); shared by `/handover` and `/rehydrate` |
-| `set-session-topic.sh` | Sets the tmux `@topic` from a given subject, overriding the topic hooks |
 | `setup-platform.sh` | Configure platform-specific settings (macOS/Linux/WSL/Windows) |
 | `shellcheck.sh` | Lint the repository's shell files exactly as CI does, ignoring any personal shellcheck config |
 | `sso-cache-check.py` | AWS SSO cache walker for token validity checks |
@@ -143,8 +139,8 @@ zsh wrappers: `claude` loads the Bedrock environment and adds `settings.work.jso
 each one sets and strips. Two consequences for this repo:
 
 - Keep `settings.json` provider-neutral. A provider-specific value goes in `settings.work.json`.
-- The wrappers call `scripts/aws-sso-preflight.sh` and `scripts/derive-claude-slug.sh`, and read
-  `settings.work.json`. Renaming or moving any of them breaks the other repo.
+- The wrappers call `scripts/aws-sso-preflight.sh` and read `settings.work.json`. Renaming or moving either breaks
+  the other repo.
 
 The web-search plugin requires a reachable SearXNG instance; point `SEARXNG_URL` at it
 (self-hosted Docker or a cloud deployment).
@@ -181,7 +177,9 @@ the `settings.json` edit ask) are lost and each call reports a hook error until 
 re-implements them for subagents. `reviewer-guard.sh` is gone too: the code-review-suite plugin now ships and
 registers the guard that keeps its reviewer agents read-only, so install that plugin to keep it. A `settings.json`
 hydrated before then still registers the old name and reports a hook error on each Bash call until you run
-`bash scripts/apply-settings.sh`.
+`bash scripts/apply-settings.sh`. `session-topic.sh` and `session-topic-provisional.sh` are gone as well, with the
+tmux session topic they set: a `settings.json` hydrated before then reports a hook error on each prompt and at the
+end of each turn until you run `bash scripts/apply-settings.sh`.
 
 ### 6. Install tools
 
