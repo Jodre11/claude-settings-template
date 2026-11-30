@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Hermetic tests for session-init.sh: session-ID validation, the CLAUDE_ENV_FILE export and the context JSON.
 #
-# Runs the hook with TMUX unset and a scratch CLAUDE_ENV_FILE. Every non-empty test ID starts with $PREFIX, so any
-# directory the hook could create falls under one glob, which is removed before each hook run and on exit.
+# Runs the hook with a scratch CLAUDE_ENV_FILE. Every non-empty test ID starts with $PREFIX, so any directory the
+# hook could create falls under one glob, which is removed before each hook run and on exit.
 #
 # Usage: session-init.test.sh [path-to-hook]   (defaults to the sibling hook)
 # Exit 0 iff every case passes.
@@ -24,11 +24,11 @@ scratch=$(mktemp -d "${CLAUDE_TEMP_DIR:-/tmp}/si-test.XXXX") || { printf 'FAIL: 
 clean_ids() { rm -rf /tmp/claude-"$PREFIX"*; }
 trap 'clean_ids; rm -rf "$scratch"' EXIT
 
-# invoke_hook <id> [env-arg...]: feeds {"session_id": <id>} to the hook under `env -u TMUX <env-arg...>`, leaving any
+# invoke_hook <id> [env-arg...]: feeds {"session_id": <id>} to the hook under `env <env-arg...>`, leaving any
 # existing test directory in place. Sets $out (stdout) and $rc (exit status); stderr goes to $scratch/err.
 invoke_hook() {
     local id="$1"; shift
-    out=$(jq -n --arg id "$id" '{session_id: $id}' | env -u TMUX "$@" "$HOOK" 2> "$scratch/err")
+    out=$(jq -n --arg id "$id" '{session_id: $id}' | env "$@" "$HOOK" 2> "$scratch/err")
     rc=$?
 }
 
@@ -50,7 +50,7 @@ assert_context() {
     if jq -e --arg want "$want" '
         .hookSpecificOutput.hookEventName == "SessionStart"
         and .hookSpecificOutput.additionalContext == $want
-        and (.hookSpecificOutput.sessionTitle | type == "string" and length > 0)' <<< "$out" > /dev/null 2>&1; then
+        and (.hookSpecificOutput | has("sessionTitle") | not)' <<< "$out" > /dev/null 2>&1; then
         ok "$label: context JSON intact"
     else
         bad "$label: context JSON broken: '$out'"
@@ -219,26 +219,20 @@ case_repeat_run() {
     assert_sourced "$env_file" "$label"
 }
 
-# A custom title (a /rename) survives resume and fork: the hook emits sessionTitle only when the input's
-# session_title is absent, empty or slug-shaped.
+# The hook never sets a title, whatever the session is already called: Claude Code's own title, or a /rename, stands.
 case_session_title() {
-    local title label has
+    local title label
     for title in "auth refactor" "c-claude-1a2b" "" "-"; do
         clean_ids
         if [[ "$title" == "-" ]]; then
             label="session_title absent"
-            out=$(jq -n --arg id "$VALID_ID" '{session_id: $id}' | env -u TMUX -u CLAUDE_ENV_FILE "$HOOK" 2>&1)
+            out=$(jq -n --arg id "$VALID_ID" '{session_id: $id}' | env -u CLAUDE_ENV_FILE "$HOOK" 2>&1)
         else
             label="session_title '$title'"
             out=$(jq -n --arg id "$VALID_ID" --arg t "$title" '{session_id: $id, session_title: $t}' \
-                | env -u TMUX -u CLAUDE_ENV_FILE "$HOOK" 2>&1)
+                | env -u CLAUDE_ENV_FILE "$HOOK" 2>&1)
         fi
-        has=$(jq -r '.hookSpecificOutput | has("sessionTitle")' <<< "$out" 2>/dev/null)
-        if [[ "$title" == "auth refactor" ]]; then
-            if [[ "$has" == false ]]; then ok "$label: sessionTitle omitted"; else bad "$label: out='$out'"; fi
-        else
-            assert_context "$VALID_ID" "$label"
-        fi
+        assert_context "$VALID_ID" "$label"
     done
 }
 

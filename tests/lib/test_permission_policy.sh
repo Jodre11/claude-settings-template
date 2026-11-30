@@ -317,8 +317,7 @@ test_permission_policy_narrowed_behaviour() {
     # shellcheck disable=SC2088  # a literal ~ command string, matched the way the CLI sees it
     for cmd in 'aws s3 ls' 'aws s3 ls s3://b/' 'aws sts get-caller-identity' 'python3 -m pytest' \
             'dotnet build x.sln' 'cargo build' 'chmod +x ~/.claude/hooks/x.sh' 'mktemp -d /tmp/claude-x/y.XXXXXX' \
-            'jb inspectcode x.sln' 'ruff check .' '~/.claude/scripts/handover-path.sh' \
-            '~/.claude/scripts/set-session-topic.sh x'; do
+            'jb inspectcode x.sln' 'ruff check .' '~/.claude/scripts/handover-path.sh'; do
         _pp_hit allow "$cmd" || missing+=" [$cmd]"
     done
     assert_equals "" "$missing" "the narrow forms still pre-approve their commands, bare forms included"
@@ -333,14 +332,14 @@ test_permission_policy_redundant_rules() {
     for rule in 'Read(~/.claude/commands/**)' 'Read(~/.claude/skills/**)' 'Read(~/.claude/agents/**)' \
             'Read(~/.claude/plugins/**)' 'Bash(jb:*)' 'Bash(ruff:*)' 'Bash(nbqa:*)' 'Bash(trivy:*)' \
             'Bash(eslint:*)' 'Bash(biome:*)' 'Bash(housekeeper-freshness:*)' \
-            'Bash(~/.claude/scripts/set-session-topic.sh:*)' 'Bash(~/.claude/scripts/handover-path.sh:*)' \
-            'Bash(bash ~/.claude/scripts/handover-path.sh)'; do
+            'Bash(~/.claude/scripts/set-session-topic.sh:*)' 'Bash(~/.claude/scripts/set-session-topic.sh *)' \
+            'Bash(tmux *)' \
+            'Bash(~/.claude/scripts/handover-path.sh:*)' 'Bash(bash ~/.claude/scripts/handover-path.sh)'; do
         assert_equals true "$(_pp_in '.__remove__.entries["permissions.allow"]' "$rule")" \
             "__remove__ drops the live $rule"
     done
     for rule in 'Bash(jb *)' 'Bash(ruff *)' 'Bash(nbqa *)' 'Bash(trivy *)' 'Bash(eslint *)' 'Bash(biome *)' \
-            'Bash(housekeeper-freshness *)' 'Bash(~/.claude/scripts/set-session-topic.sh *)' \
-            'Bash(~/.claude/scripts/handover-path.sh *)'; do
+            'Bash(housekeeper-freshness *)' 'Bash(~/.claude/scripts/handover-path.sh *)'; do
         assert_equals true "$(_pp_in .permissions.allow "$rule")" "the tmpl allows $rule"
     done
 }
@@ -364,7 +363,7 @@ test_permission_policy_neighbours_are_preapproved() {
     for cmd in 'git push' 'git push origin main' 'git -C /r push --dry-run origin main' 'git clean -n' \
             'git reset --soft HEAD~1' 'git branch -d merged' 'git commit -m x' 'gh pr view 1' 'gh repo view o/r' \
             'gh api repos/o/r/pulls/1/comments' 'aws s3 ls s3://b/' 'aws sts get-caller-identity' \
-            'dotnet nuget list source' 'tmux rename-window x' 'command claude --version'; do
+            'dotnet nuget list source' 'command claude --version'; do
         _pp_hit allow "$cmd" || missing+=" [$cmd]"
     done
     assert_equals "" "$missing" "the neighbours are pre-approved, so they run without a prompt"

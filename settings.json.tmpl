@@ -55,12 +55,10 @@
       "WebFetch(domain:raw.githubusercontent.com)",
       "Bash(jq *)",
       "Bash(command claude *)",
-      "Bash(~/.claude/scripts/set-session-topic.sh *)",
       "Bash(~/.claude/scripts/handover-path.sh *)",
       "Bash(chmod +x ~/.claude/hooks/*)",
       "Bash(chmod +x ~/.claude/scripts/*)",
       "Bash(python3 -m *)",
-      "Bash(tmux *)",
       "Bash(aws sso *)",
       "Bash(aws sts *)",
       "Bash(aws s3 ls *)",
@@ -222,22 +220,6 @@
             "command": "~/.claude/hooks/handover-detect.sh",
             "timeout": 5,
             "statusMessage": "Checking for handover..."
-          },
-          {
-            "type": "command",
-            "command": "[ -z \"$CLAUDE_TOPIC_GUESS\" ] && [ -n \"$TMUX\" ] && [ -z \"$CLAUDE_CODE_USE_BEDROCK\" ] && tmux set status-style bg=colour218,fg=black; true"
-          }
-        ]
-      }
-    ],
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "~/.claude/hooks/session-topic.sh",
-            "timeout": 5,
-            "statusMessage": "Guessing session topic..."
           }
         ]
       }
@@ -247,25 +229,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/hooks/session-topic-provisional.sh",
-            "timeout": 5,
-            "statusMessage": "Setting provisional topic..."
-          },
-          {
-            "type": "command",
             "command": "~/.claude/hooks/secret-prompt-guard.sh",
             "timeout": 5,
             "statusMessage": "Screening prompt for secrets..."
-          }
-        ]
-      }
-    ],
-    "SessionEnd": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "[ -z \"$CLAUDE_TOPIC_GUESS\" ] && [ -n \"$TMUX\" ] && tmux set -u status-style; true"
           }
         ]
       }
@@ -447,6 +413,8 @@
         "Bash(biome:*)",
         "Bash(housekeeper-freshness:*)",
         "Bash(~/.claude/scripts/set-session-topic.sh:*)",
+        "Bash(~/.claude/scripts/set-session-topic.sh *)",
+        "Bash(tmux *)",
         "Bash(~/.claude/scripts/handover-path.sh:*)",
         "Bash(bash ~/.claude/scripts/handover-path.sh)",
         "Bash(find *)",
