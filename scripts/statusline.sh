@@ -2,12 +2,20 @@
 # statusline.sh — Claude Code status line renderer.
 #
 # Two rows, always:
-#   row 1  ◆ <model> <effort>  <full path>  ·  <branch><git state>
+#   row 1  [account badge] ◆ <model> <effort>  <full path>  ·  <branch><git state>
 #   row 2  <context bar> <pct> of <size> · <status>  │  metrics…
 #
 # Row 1 always shows model, effort and the untruncated path. Row 2 segments
 # self-hide when their payload data is absent, so Bedrock (no rate_limits)
 # and a personal subscription render from one code path.
+#
+# Account badge: a session that is not on Bedrock opens row 1 with a pink
+# "personal" badge; a Bedrock session carries none and loses no width. With
+# CLAUDE_WORK_ROOT set (the directory that holds the work clones), a session on
+# the wrong account for its directory gets a red badge instead: a personal one
+# inside the work root, or a work one in a repository outside it.
+# CLAUDE_SHARED_ROOTS lists directories either account may work in. Both are
+# colon-separated, and a leading ~ stands for $HOME.
 #
 # Visual vocabulary (terracotta palette, eighth-block bar, model diamond,
 # status word) adapted from Dreambase Panel by @kyleledbetter, MIT:
@@ -44,6 +52,8 @@ BLU=$'\033[38;5;69m'
 PUR=$'\033[38;5;141m'
 WHT=$'\033[38;5;255m'
 GRY=$'\033[38;5;243m'
+PINK_BADGE=$'\033[48;5;218m\033[38;5;16m'
+RED_BADGE=$'\033[1m\033[48;5;196m\033[38;5;255m'
 
 fmt_tok() {
     local n=$1
@@ -85,6 +95,23 @@ fmt_reset() {
     else
         printf '%dm' $((left / 60))
     fi
+}
+
+# under_root <path> <roots>: true when <path> is one of the colon-separated
+# <roots> or lies inside one. The trailing-slash match keeps a sibling such as
+# work-old from counting as inside work.
+under_root() {
+    local path=$1 root roots
+    IFS=: read -r -a roots <<< "$2"
+    for root in "${roots[@]}"; do
+        [[ -z "$root" ]] && continue
+        [[ "$root" == "~"* ]] && root="$HOME${root#\~}"
+        root=${root%/}
+        if [[ "$path" == "$root" || "$path" == "$root"/* ]]; then
+            return 0
+        fi
+    done
+    return 1
 }
 
 input=$(cat)
@@ -272,8 +299,30 @@ fi
 warn=""
 [[ "$exceeds" == "true" ]] && warn=" ${RED}${B}⚠${R}"
 
-row1="${m_col}◆${R} ${m_col}${B}${model_label}${R}"
-row1_plain="◆ ${model_label}"
+# A work session is flagged only inside a repository, so one started in $HOME
+# or a scratch directory stays quiet.
+work_root=${CLAUDE_WORK_ROOT:-}
+badge=""
+badge_col=$RED_BADGE
+if [[ "${CLAUDE_CODE_USE_BEDROCK:-}" == 1 ]]; then
+    if [[ -n "$work_root" && -n "$branch" ]] && ! under_root "$cwd" "$work_root" \
+        && ! under_root "$cwd" "${CLAUDE_SHARED_ROOTS:-}"; then
+        badge="work in personal repo"
+    fi
+elif [[ -n "$work_root" ]] && under_root "$cwd" "$work_root"; then
+    badge="personal in work repo"
+else
+    badge="personal"
+    badge_col=$PINK_BADGE
+fi
+row1=""
+row1_plain=""
+if [[ -n "$badge" ]]; then
+    row1="${badge_col} ${badge} ${R} "
+    row1_plain=" ${badge}  "
+fi
+row1+="${m_col}◆${R} ${m_col}${B}${model_label}${R}"
+row1_plain+="◆ ${model_label}"
 if [[ -n "$effort" ]]; then
     row1+=" ${GRY}${effort}${R}"
     row1_plain+=" ${effort}"
