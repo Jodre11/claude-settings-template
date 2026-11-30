@@ -46,7 +46,7 @@ on every push to `main`, every pull request into `main`, and on demand.
 | `setup-platform.sh` | Configure platform-specific settings (macOS/Linux/WSL/Windows) |
 | `shellcheck.sh` | Lint the repository's shell files exactly as CI does, ignoring any personal shellcheck config |
 | `sso-cache-check.py` | AWS SSO cache walker for token validity checks |
-| `statusline.sh` | Two-row status line renderer; segments self-hide when their payload data is absent |
+| `statusline.sh` | Two-row status line renderer; segments self-hide when their payload data is absent. A session off Bedrock carries a `personal` badge; set `CLAUDE_WORK_ROOT` (and `CLAUDE_SHARED_ROOTS`) in the settings `env` to flag a session on the wrong account for its directory |
 | `tests/statusline-test.sh` | Fixture-driven tests for `statusline.sh` (run directly, no framework) |
 
 ### Skills
