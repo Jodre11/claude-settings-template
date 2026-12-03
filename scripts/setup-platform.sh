@@ -3,7 +3,8 @@
 #
 # Activates the repo's git hooks, then writes awsAuthRefresh into settings.json with the correct
 # platform-specific value. settings.json is generated per machine by hydrate.sh from the tracked
-# settings.json.tmpl and is gitignored, so run hydrate.sh first.
+# settings.json.tmpl and is gitignored, so run hydrate.sh first. Last, when a personal account's config
+# directory exists (~/.claude-personal, or $CLAUDE_PERSONAL_DIR), links the shared content into it.
 #
 # WHY settings.json and not settings.local.json?
 # Claude Code only reads settings.local.json at the PROJECT level
@@ -95,6 +96,47 @@ if [[ -n "$AWS_AUTH_REFRESH" ]]; then
     jq --arg v "$AWS_AUTH_REFRESH" '.awsAuthRefresh = $v' "$SETTINGS" > "$tmp"
     mv "$tmp" "$SETTINGS"
 fi
+
+# Link the shared content into the personal account's config directory, when there is one (hydrate.sh writes its
+# settings.json). An existing correct link is left alone; anything else at a link's path stops the step before any
+# link is made. A source that does not exist yet is skipped: re-run once it does.
+PERSONAL_DIR="${CLAUDE_PERSONAL_DIR:-$HOME/.claude-personal}"
+PERSONAL_LINKS=(CLAUDE.md agents commands skills rules plugins)
+link_personal_dir() {
+    local name link target blocked=0
+    if [[ ! -d "$PERSONAL_DIR" ]]; then
+        echo "No personal directory ($PERSONAL_DIR); not linking shared content."
+        return 0
+    fi
+    for name in "${PERSONAL_LINKS[@]}"; do
+        link="$PERSONAL_DIR/$name"
+        target="$CLAUDE_DIR/$name"
+        if [[ -L "$link" && "$(readlink "$link")" == "$target" ]]; then
+            continue
+        fi
+        if [[ -e "$link" || -L "$link" ]]; then
+            echo "Error: $link exists and is not a link to $target; move it aside and re-run." >&2
+            blocked=1
+        fi
+    done
+    if [[ "$blocked" -eq 1 ]]; then
+        return 1
+    fi
+    for name in "${PERSONAL_LINKS[@]}"; do
+        link="$PERSONAL_DIR/$name"
+        target="$CLAUDE_DIR/$name"
+        if [[ -L "$link" ]]; then
+            continue
+        fi
+        if [[ ! -e "$target" ]]; then
+            echo "Not linking $name: $target does not exist yet."
+            continue
+        fi
+        ln -s "$target" "$link"
+        echo "Linked $link -> $target"
+    done
+}
+link_personal_dir
 
 echo ""
 echo "Platform setup complete."

@@ -91,3 +91,76 @@ test_setup_platform_follows_a_symlinked_claude_dir() {
         "setup-platform activates the hooks through a symlinked ~/.claude"
     rm -rf "$home"
 }
+
+# _sp_personal <home>: a fixture with a hydrated settings.json, three of the six shared sources and an empty personal
+# directory at <home>/.claude-personal (the scratch HOME's default).
+_sp_personal() {
+    _sp_fixture "$1"
+    printf '%s\n' '{"permissions":{"allow":["A"]}}' >"$1/.claude/settings.json"
+    printf '%s\n' 'shared' >"$1/.claude/CLAUDE.md"
+    mkdir -p "$1/.claude/agents" "$1/.claude/skills" "$1/.claude-personal"
+}
+
+test_setup_platform_skips_links_without_personal_directory() {
+    local home
+    home=$(mktemp -d)
+    _sp_fixture "$home"
+    printf '%s\n' '{"permissions":{"allow":["A"]}}' >"$home/.claude/settings.json"
+    _sp_run "$home" setup-platform.sh
+    assert_equals 0 "$SP_RC" "setup-platform succeeds with no personal directory"
+    assert_matches 'No personal directory' "$SP_OUT" "the skipped link step is reported"
+    if [[ -e "$home/.claude-personal" ]]; then
+        fail "setup-platform does not create the personal directory" "$home/.claude-personal exists"
+    else
+        pass "setup-platform does not create the personal directory"
+    fi
+    rm -rf "$home"
+}
+
+test_setup_platform_links_personal_directory() {
+    local home before
+    home=$(mktemp -d)
+    _sp_personal "$home"
+    _sp_run "$home" setup-platform.sh
+    assert_equals 0 "$SP_RC" "setup-platform links into an empty personal directory"
+    assert_equals "$home/.claude/CLAUDE.md" "$(readlink "$home/.claude-personal/CLAUDE.md" || true)" \
+        "CLAUDE.md links to the shared file"
+    assert_equals "$home/.claude/agents" "$(readlink "$home/.claude-personal/agents" || true)" \
+        "agents links to the shared directory"
+    assert_equals "$home/.claude/skills" "$(readlink "$home/.claude-personal/skills" || true)" \
+        "skills links to the shared directory"
+    assert_matches "Not linking plugins: $home/.claude/plugins does not exist yet" "$SP_OUT" \
+        "a source that does not exist yet is reported, not linked"
+    if [[ -L "$home/.claude-personal/plugins" || -e "$home/.claude-personal/hooks" ]]; then
+        fail "no dangling link and no hooks link is made" "plugins or hooks exists in the personal directory"
+    else
+        pass "no dangling link and no hooks link is made"
+    fi
+    before=$(ls -la "$home/.claude-personal")
+    _sp_run "$home" setup-platform.sh
+    assert_equals 0 "$SP_RC" "a second run succeeds"
+    assert_equals "$before" "$(ls -la "$home/.claude-personal")" "a second run changes nothing"
+    assert_not_matches 'Linked ' "$SP_OUT" "a second run links nothing"
+    rm -rf "$home"
+}
+
+test_setup_platform_refuses_a_blocked_personal_link() {
+    local home
+    home=$(mktemp -d)
+    _sp_personal "$home"
+    printf '%s\n' 'mine' >"$home/.claude-personal/CLAUDE.md"
+    ln -s "$home/elsewhere" "$home/.claude-personal/skills"
+    _sp_run "$home" setup-platform.sh
+    assert_equals 1 "$SP_RC" "setup-platform exits 1 when a link's path is taken"
+    assert_matches "$home/.claude-personal/CLAUDE.md exists and is not a link" "$SP_OUT" "a real file is named"
+    assert_matches "$home/.claude-personal/skills exists and is not a link" "$SP_OUT" "a link elsewhere is named"
+    assert_equals 'mine' "$(cat "$home/.claude-personal/CLAUDE.md")" "the real file is left as it was"
+    if [[ -e "$home/.claude-personal/agents" || -L "$home/.claude-personal/agents" ]]; then
+        fail "no link is made when any path is taken" "agents was linked"
+    else
+        pass "no link is made when any path is taken"
+    fi
+    assert_equals "\"$home/.claude/scripts/aws-sso-refresh.sh\"" \
+        "$(jq -c '.awsAuthRefresh' "$home/.claude/settings.json")" "the earlier steps still ran"
+    rm -rf "$home"
+}

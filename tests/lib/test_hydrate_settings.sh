@@ -652,3 +652,130 @@ test_hydrate_settings_work_layer_ignore_rules() {
         pass "settings.work.json.tmpl is tracked"
     fi
 }
+
+# _hy_pq <dir> <filter>: print jq -S -c <filter> over <dir>/personal/settings.json, or <missing> when there is none.
+_hy_pq() {
+    if [[ -f "$1/personal/settings.json" ]]; then
+        jq -S -c "$2" "$1/personal/settings.json"
+    else
+        printf '<missing>'
+    fi
+}
+
+# _hy_overlay <dir>: a hydrate fixture with a base template, a personal overlay and a personal directory at
+# <dir>/personal. Run it with CLAUDE_PERSONAL_DIR=<dir>/personal, so the live personal directory is never touched.
+_hy_overlay() {
+    _hy_fixture "$1"
+    mkdir -p "$1/personal"
+    printf '%s\n' '{"env":{"AWS_PROFILE":"work","KEEP":"k"},"permissions":{"allow":["A"]},
+        "enabledMcpjsonServers":["datadog","other"],"enabledPlugins":{"p@m":true},
+        "__remove__":{"keys":[["sandbox"]],"entries":{"enabledMcpjsonServers":["aspire"]}}}' \
+        >"$1/settings.json.tmpl"
+    printf '%s\n' '{"disabledMcpjsonServers":["datadog"],"permissions":{"allow":["P"]},
+        "enabledPlugins":{"p@m":false},
+        "__remove__":{"keys":[["env","AWS_PROFILE"]],"entries":{"enabledMcpjsonServers":["datadog"]}}}' \
+        >"$1/settings.personal.overlay.json.tmpl"
+}
+
+test_hydrate_settings_personal_overlay() {
+    local tmp
+    tmp=$(mktemp -d)
+    _hy_overlay "$tmp"
+    printf '%s\n' '{"sandbox":{"x":1},"enabledMcpjsonServers":["aspire","local"]}' >"$tmp/personal/settings.json"
+    _hy_run "$tmp" --force "CLAUDE_PERSONAL_DIR=$tmp/personal"
+    assert_equals 0 "$HY_RC" "hydrate --force writes both outputs"
+    assert_equals '{"KEEP":"k"}' "$(_hy_pq "$tmp" '.env')" "personal: the overlay's __remove__ key drops env.AWS_PROFILE"
+    assert_equals '["A","P"]' "$(_hy_pq "$tmp" '.permissions.allow')" "personal: arrays union, base entries first"
+    assert_equals '["local","other"]' "$(_hy_pq "$tmp" '.enabledMcpjsonServers')" \
+        "personal: base and overlay __remove__ entries both apply, to template and existing values alike"
+    assert_equals '["datadog"]' "$(_hy_pq "$tmp" '.disabledMcpjsonServers')" "personal: an overlay-only key is added"
+    assert_equals '{"p@m":false}' "$(_hy_pq "$tmp" '.enabledPlugins')" "personal: the overlay wins inside an object"
+    assert_equals 'false' "$(_hy_pq "$tmp" 'has("sandbox") or has("__remove__")')" \
+        "personal: the base's __remove__ keys still apply, and __remove__ is never written"
+    assert_equals 600 "$(_hy_mode "$tmp/personal/settings.json")" "the personal output is mode 0600"
+    assert_equals '{"AWS_PROFILE":"work","KEEP":"k"}' "$(_hy_q "$tmp" '.env')" "work: env is untouched by the overlay"
+    assert_equals '["datadog","other"]' "$(_hy_q "$tmp" '.enabledMcpjsonServers')" "work: the server stays enabled"
+    assert_equals '["A"]' "$(_hy_q "$tmp" '.permissions.allow')" "work: no overlay entry leaks in"
+    assert_equals 'false' "$(_hy_q "$tmp" 'has("disabledMcpjsonServers")')" "work: no overlay key leaks in"
+    _hy_run "$tmp" --force "CLAUDE_PERSONAL_DIR=$tmp/personal"
+    assert_matches "UNCHANGED $tmp/personal/settings.json" "$HY_OUT" "a second run leaves the personal output unchanged"
+    rm -rf "$tmp"
+}
+
+test_hydrate_settings_personal_skipped_without_directory() {
+    local tmp
+    tmp=$(mktemp -d)
+    _hy_overlay "$tmp"
+    rmdir "$tmp/personal"
+    _hy_run "$tmp" --force "CLAUDE_PERSONAL_DIR=$tmp/personal"
+    assert_equals 0 "$HY_RC" "hydrate --force succeeds with no personal directory"
+    assert_matches "SKIP $tmp/personal/settings.json \(no personal directory\)" "$HY_OUT" "the skip is reported"
+    if [[ -e "$tmp/personal" ]]; then
+        fail "hydrate does not create the personal directory" "$tmp/personal exists"
+    else
+        pass "hydrate does not create the personal directory"
+    fi
+    assert_equals '["A"]' "$(_hy_q "$tmp" '.permissions.allow')" "the work output is still written"
+    rm -rf "$tmp"
+}
+
+test_hydrate_settings_personal_silent_without_overlay() {
+    local tmp
+    tmp=$(mktemp -d)
+    _hy_overlay "$tmp"
+    rm "$tmp/settings.personal.overlay.json.tmpl"
+    _hy_run "$tmp" --force "CLAUDE_PERSONAL_DIR=$tmp/personal"
+    assert_equals 0 "$HY_RC" "hydrate --force succeeds with no overlay"
+    assert_not_matches 'personal' "$HY_OUT" "no overlay: the personal output is not mentioned"
+    assert_equals '<missing>' "$(_hy_pq "$tmp" '.')" "no overlay: no personal output is written"
+    rm -rf "$tmp"
+}
+
+test_hydrate_settings_personal_preview() {
+    local tmp
+    tmp=$(mktemp -d)
+    _hy_overlay "$tmp"
+    _hy_run "$tmp" --diff "CLAUDE_PERSONAL_DIR=$tmp/personal"
+    assert_equals 0 "$HY_RC" "--diff succeeds with no personal output yet"
+    assert_matches "NEW $tmp/personal/settings.json" "$HY_OUT" "--diff reports the personal output NEW"
+    assert_equals '<missing>' "$(_hy_pq "$tmp" '.')" "--diff writes no personal output"
+    rm -rf "$tmp"
+}
+
+test_hydrate_settings_personal_malformed_overlay_writes_nothing() {
+    local tmp
+    tmp=$(mktemp -d)
+    _hy_overlay "$tmp"
+    printf '%s\n' '{"__remove__":{"keys":"env"}}' >"$tmp/settings.personal.overlay.json.tmpl"
+    _hy_run "$tmp" --force "CLAUDE_PERSONAL_DIR=$tmp/personal"
+    if [[ "$HY_RC" -ne 0 ]]; then
+        pass "a malformed overlay __remove__ fails the run"
+    else
+        fail "a malformed overlay __remove__ fails the run" "hydrate exited 0"
+    fi
+    assert_equals '<missing>' "$(_hy_pq "$tmp" '.')" "a malformed overlay writes no personal output"
+    rm -rf "$tmp"
+}
+
+# The real overlay over the real template: a personal session gets no Datadog MCP server and no work AWS profile.
+test_hydrate_settings_real_personal_overlay() {
+    local tmp
+    tmp=$(mktemp -d)
+    _hy_fixture "$tmp"
+    mkdir -p "$tmp/personal"
+    printf '%s\n' 'AWS_SSO_REFRESH_PATH=/fx/refresh.sh' 'AWS_PROFILE=work-profile' 'SEARXNG_URL=https://searx.test' \
+        >"$tmp/config.env"
+    cp "$REPO_ROOT/settings.json.tmpl" "$REPO_ROOT/settings.personal.overlay.json.tmpl" "$tmp/"
+    _hy_run "$tmp" --force "CLAUDE_PERSONAL_DIR=$tmp/personal"
+    assert_equals 0 "$HY_RC" "the real overlay hydrates over the real tmpl"
+    assert_equals '["datadog"]' "$(_hy_pq "$tmp" '.disabledMcpjsonServers')" "personal: Datadog is disabled"
+    assert_equals 'null' "$(_hy_pq "$tmp" '.enabledMcpjsonServers // [] | index("datadog")')" \
+        "personal: Datadog is not enabled"
+    assert_equals 'false' "$(_hy_pq "$tmp" '.env | has("AWS_PROFILE")')" "personal: no AWS profile"
+    assert_equals '[]' "$(_hy_pq "$tmp" '[.. | strings | select(test("__[A-Z0-9_]+__"))]')" \
+        "personal: every placeholder is substituted"
+    assert_equals "$(_hy_q "$tmp" '.hooks')" "$(_hy_pq "$tmp" '.hooks')" "personal: the hooks are the work output's"
+    assert_equals "$(_hy_q "$tmp" '.permissions')" "$(_hy_pq "$tmp" '.permissions')" \
+        "personal: the permission rules are the work output's"
+    rm -rf "$tmp"
+}

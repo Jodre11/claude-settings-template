@@ -32,7 +32,15 @@ for tool in Edit Write; do
     fi
 done
 
-for p in "$HOME/.claude/settings.json.tmpl" /tmp/claude-x/notes.md /tmp/claude-x/../../etc/passwd; do
+out=$(run Edit "$HOME/.claude-personal/settings.json")
+if [[ "$(jq -r '.hookSpecificOutput.permissionDecision' <<<"$out" 2>/dev/null)" == ask ]]; then
+    ok "Edit of the personal account's settings.json asks"
+else
+    bad "Edit of the personal account's settings.json did not ask: $out"
+fi
+
+for p in "$HOME/.claude/settings.json.tmpl" "$HOME/.claude-personal/notes.md" /tmp/claude-x/notes.md \
+        /tmp/claude-x/../../etc/passwd; do
     out=$(run Write "$p")
     if [[ -z "$out" ]]; then ok "no decision for $p"; else bad "decided for $p: $out"; fi
 done
