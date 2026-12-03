@@ -18,10 +18,20 @@ strip_ansi() {
 }
 
 # Render the status line for a fixture. Width is pinned so padding assertions
-# are stable regardless of the terminal the suite runs in.
+# are stable regardless of the terminal the suite runs in, and so is the
+# provider: a work (Bedrock) session unless the caller sets USE_BEDROCK empty.
+# WORK_ROOT and SHARED_ROOTS reach the script as CLAUDE_WORK_ROOT and
+# CLAUDE_SHARED_ROOTS, empty unless a case sets them.
 render() {
     local json=$1 cols=${2:-120}
-    printf '%s' "$json" | COLUMNS="$cols" bash "$STATUSLINE" 2>&1 | strip_ansi
+    printf '%s' "$json" \
+        | env \
+            CLAUDE_CODE_USE_BEDROCK="${USE_BEDROCK-1}" \
+            CLAUDE_WORK_ROOT="${WORK_ROOT-}" \
+            CLAUDE_SHARED_ROOTS="${SHARED_ROOTS-}" \
+            COLUMNS="$cols" \
+            bash "$STATUSLINE" 2>&1 \
+        | strip_ansi
 }
 
 # Character count, not byte count — the bar and separators are multi-byte.
@@ -227,6 +237,45 @@ assert_contains "shows the ahead count against upstream" "$out" "⇡1"
 git_q -C "$REPO" checkout --detach HEAD
 out=$(render "$(fixture "$FIX_BEDROCK" "$REPO")")
 assert_contains "reports a detached HEAD" "$out" "detached"
+
+# ── Account badge: only a session that is not on Bedrock carries one ──
+git_q -C "$REPO" checkout main
+out=$(USE_BEDROCK='' render "$(fixture "$FIX_PERSONAL" "$REPO")")
+mapfile -t rows <<< "$out"
+assert_contains "opens row 1 with the personal badge off Bedrock" "${rows[0]}" " personal  ◆ Opus 5"
+assert_contains "keeps the branch beside the personal badge" "${rows[0]}" "main"
+assert_line_count "still renders two rows with the badge" "$out" 2
+out=$(render "$(fixture "$FIX_BEDROCK" "$REPO")")
+assert_not_contains "shows no badge on Bedrock" "$out" "personal"
+# The badge counts towards the row's width, so git still gives way before the path.
+out=$(USE_BEDROCK='' render "$(fixture "$FIX_PERSONAL" "$REPO")" 60)
+mapfile -t rows <<< "$out"
+assert_contains "keeps the badge on a narrow terminal" "${rows[0]}" "personal"
+assert_contains "keeps the whole path beside the badge" "${rows[0]}" "$REPO"
+assert_not_contains "drops git before the badge or the path" "${rows[0]}" "main"
+
+# ── Account against directory: a red badge when the two disagree ──
+out=$(USE_BEDROCK='' WORK_ROOT="$REPO" render "$(fixture "$FIX_PERSONAL" "$REPO")")
+assert_contains "flags a personal session at the work root" "$out" " personal in work repo  ◆"
+mkdir -p "$REPO/sub"
+out=$(USE_BEDROCK='' WORK_ROOT="$TMPROOT/other:$REPO/" render "$(fixture "$FIX_PERSONAL" "$REPO/sub")")
+assert_contains "flags a personal session below any listed work root" "$out" "personal in work repo"
+out=$(USE_BEDROCK='' WORK_ROOT="${REPO%?}" render "$(fixture "$FIX_PERSONAL" "$REPO")")
+assert_contains "does not take a sibling directory for the work root" "$out" " personal  ◆"
+out=$(USE_BEDROCK='' WORK_ROOT='~' render "$(fixture "$FIX_PERSONAL" "$HOME")")
+assert_contains "reads a leading tilde in the work root as HOME" "$out" "personal in work repo"
+
+out=$(WORK_ROOT="$TMPROOT/other" render "$(fixture "$FIX_BEDROCK" "$REPO")")
+assert_contains "flags a work session in a repository outside the work root" "$out" " work in personal repo  ◆"
+out=$(WORK_ROOT="$TMPROOT/other" SHARED_ROOTS="$TMPROOT/none:$REPO" render "$(fixture "$FIX_BEDROCK" "$REPO")")
+assert_not_contains "leaves a work session in a shared directory alone" "$out" "repo "
+out=$(WORK_ROOT="$REPO" render "$(fixture "$FIX_BEDROCK" "$REPO/sub")")
+assert_not_contains "leaves a work session inside the work root alone" "$out" "repo "
+mkdir -p "$TMPROOT/plain"
+out=$(WORK_ROOT="$TMPROOT/other" render "$(fixture "$FIX_BEDROCK" "$TMPROOT/plain")")
+assert_not_contains "leaves a work session outside any repository alone" "$out" "repo "
+rmdir "$REPO/sub"
+git_q -C "$REPO" checkout --detach HEAD
 
 # ── Narrow terminals: row 2 sheds its least useful segments rather than wrap ──
 out=$(render "$(fixture "$FIX_PERSONAL" "$REPO")" 80)
