@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# apply-settings.sh — Apply settings.json.tmpl and settings.work.json.tmpl changes to the generated
-# settings.json and settings.work.json.
+# apply-settings.sh — Apply settings.json.tmpl changes to the generated settings.json files.
 #
-# Runs hydrate --force, then setup-platform.sh to activate the git hooks and inject the
-# platform-specific values into settings.json. Preview first with: ~/.claude/hydrate.sh --diff
+# Runs hydrate --force, then setup-platform.sh to activate the git hooks and link the shared content into the
+# personal account's directory. Preview first with: ~/.claude/hydrate.sh --diff
 #
 # Usage:
 #   bash ~/.claude/scripts/apply-settings.sh
@@ -17,7 +16,7 @@ CLAUDE_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 echo "1/2  Hydrating settings from template..."
 "$CLAUDE_DIR/hydrate.sh" --force
 
-echo "2/2  Applying platform-specific settings..."
+echo "2/2  Activating git hooks and personal links..."
 bash "$SCRIPT_DIR/setup-platform.sh"
 
 echo ""

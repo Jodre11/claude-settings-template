@@ -613,8 +613,9 @@ t_heredoc_generated() {
     hd=$(cd "$hd" && pwd -P)
     h="$hd/home"
     : > "$hd/out"; : > "$hd/out.tmpl"; : > "$hd/notes.md"
-    mkdir -p "$hd/sub" "$hd/home/.claude"
+    mkdir -p "$hd/sub" "$hd/home/.claude" "$hd/home/.claude-personal"
     : > "$hd/home/.claude/settings.json"
+    : > "$hd/home/.claude-personal/settings.json"
     ln -s out "$hd/lnk"
     HOME=$h expect_verdict_in "$hd" DENY  "a cat > heredoc to a hydrated output denied"  "cat > out <<'EOF'$body"
     HOME=$h expect_verdict_in "$hd" DENY  "a cat >> heredoc to a hydrated output denied" "cat >> out <<'EOF'$body"
@@ -626,6 +627,10 @@ t_heredoc_generated() {
         "cat > sub/../out <<'EOF'$body"
     HOME=$h expect_verdict_in "$hd" DENY  "a heredoc to ~/.claude/settings.json denied" \
         "cat > ~/.claude/settings.json <<'EOF'$body"
+    HOME=$h expect_verdict_in "$hd" DENY  "a heredoc to the personal account's settings.json denied" \
+        "cat > ~/.claude-personal/settings.json <<'EOF'$body"
+    HOME=$h expect_verdict_in "$hd" ALLOW "a heredoc to another file in the personal directory allowed" \
+        "cat > ~/.claude-personal/notes.md <<'EOF'$body"
     HOME=$h expect_verdict_in "$hd" ALLOW "a heredoc to a plain file allowed" "cat > notes.md <<'EOF'$body"
     HOME=$h expect_verdict_in "$hd" DENY  "a list's last-part heredoc to a hydrated output denied" \
         "ls; cat > out <<'EOF'$body"

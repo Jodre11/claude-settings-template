@@ -2,12 +2,22 @@
 # statusline.sh — Claude Code status line renderer.
 #
 # Two rows, always:
-#   row 1  ◆ <model> <effort>  <full path>  ·  <branch><git state>
+#   row 1  [account badge] ◆ <model> <effort>  <full path>  ·  <branch><git state>
 #   row 2  <context bar> <pct> of <size> · <status>  │  metrics…
 #
 # Row 1 always shows model, effort and the untruncated path. Row 2 segments
-# self-hide when their payload data is absent, so Bedrock (no rate_limits)
-# and a personal subscription render from one code path.
+# self-hide when their payload data is absent, so a provider that reports no
+# rate_limits renders from the same code path.
+#
+# Account badge: the account is the config directory. A session whose
+# CLAUDE_CONFIG_DIR names a directory other than ~/.claude (the personal
+# account's ~/.claude-personal) opens row 1 with a pink "personal" badge; a
+# session in ~/.claude, the work account, carries none and loses no width. With
+# CLAUDE_WORK_ROOT set (the directory that holds the work clones), a session on
+# the wrong account for its directory gets a red badge instead: a personal one
+# inside the work root, or a work one in a repository outside it.
+# CLAUDE_SHARED_ROOTS lists directories either account may work in. Both are
+# colon-separated, and a leading ~ stands for $HOME.
 #
 # Visual vocabulary (terracotta palette, eighth-block bar, model diamond,
 # status word) adapted from Dreambase Panel by @kyleledbetter, MIT:
@@ -44,6 +54,8 @@ BLU=$'\033[38;5;69m'
 PUR=$'\033[38;5;141m'
 WHT=$'\033[38;5;255m'
 GRY=$'\033[38;5;243m'
+PINK_BADGE=$'\033[48;5;218m\033[38;5;16m'
+RED_BADGE=$'\033[1m\033[48;5;196m\033[38;5;255m'
 
 fmt_tok() {
     local n=$1
@@ -85,6 +97,23 @@ fmt_reset() {
     else
         printf '%dm' $((left / 60))
     fi
+}
+
+# under_root <path> <roots>: true when <path> is one of the colon-separated
+# <roots> or lies inside one. The trailing-slash match keeps a sibling such as
+# work-old from counting as inside work.
+under_root() {
+    local path=$1 root roots
+    IFS=: read -r -a roots <<< "$2"
+    for root in "${roots[@]}"; do
+        [[ -z "$root" ]] && continue
+        [[ "$root" == "~"* ]] && root="$HOME${root#\~}"
+        root=${root%/}
+        if [[ "$path" == "$root" || "$path" == "$root"/* ]]; then
+            return 0
+        fi
+    done
+    return 1
 }
 
 input=$(cat)
@@ -134,30 +163,16 @@ rl7_pct=${FIELDS[15]}
 rl7_reset=${FIELDS[16]}
 
 # ── Model tier and label ──
-# Bedrock inference-profile ARNs are opaque, so the tier falls back to comparing
-# against the ANTHROPIC_DEFAULT_*_MODEL vars that select them.
 case "$model_id" in
     *opus*)   tier=Opus ;;
     *sonnet*) tier=Sonnet ;;
     *haiku*)  tier=Haiku ;;
     *fable*)  tier=Fable ;;
     *mythos*) tier=Mythos ;;
-    *)
-        if [[ -n "${ANTHROPIC_DEFAULT_OPUS_MODEL:-}" && "$model_id" == "${ANTHROPIC_DEFAULT_OPUS_MODEL}" ]]; then
-            tier=Opus
-        elif [[ -n "${ANTHROPIC_DEFAULT_SONNET_MODEL:-}" && "$model_id" == "${ANTHROPIC_DEFAULT_SONNET_MODEL}" ]]; then
-            tier=Sonnet
-        elif [[ -n "${ANTHROPIC_DEFAULT_HAIKU_MODEL:-}" && "$model_id" == "${ANTHROPIC_DEFAULT_HAIKU_MODEL}" ]]; then
-            tier=Haiku
-        else
-            tier=unknown
-        fi
-        ;;
+    *)        tier=unknown ;;
 esac
 
-# display_name is the raw inference-profile ARN until the first API call
-# completes on Bedrock, so it is only trusted when it does not look like one.
-if [[ -n "$model_name" && "$model_name" != arn:* ]]; then
+if [[ -n "$model_name" ]]; then
     model_label="$model_name"
 else
     model_label="$tier"
@@ -272,8 +287,32 @@ fi
 warn=""
 [[ "$exceeds" == "true" ]] && warn=" ${RED}${B}⚠${R}"
 
-row1="${m_col}◆${R} ${m_col}${B}${model_label}${R}"
-row1_plain="◆ ${model_label}"
+# A work session is flagged only inside a repository, so one started in $HOME
+# or a scratch directory stays quiet.
+work_root=${CLAUDE_WORK_ROOT:-}
+config_dir=${CLAUDE_CONFIG_DIR:-}
+config_dir=${config_dir%/}
+badge=""
+badge_col=$RED_BADGE
+if [[ -z "$config_dir" || "$config_dir" == "$HOME/.claude" ]]; then
+    if [[ -n "$work_root" && -n "$branch" ]] && ! under_root "$cwd" "$work_root" \
+        && ! under_root "$cwd" "${CLAUDE_SHARED_ROOTS:-}"; then
+        badge="work in personal repo"
+    fi
+elif [[ -n "$work_root" ]] && under_root "$cwd" "$work_root"; then
+    badge="personal in work repo"
+else
+    badge="personal"
+    badge_col=$PINK_BADGE
+fi
+row1=""
+row1_plain=""
+if [[ -n "$badge" ]]; then
+    row1="${badge_col} ${badge} ${R} "
+    row1_plain=" ${badge}  "
+fi
+row1+="${m_col}◆${R} ${m_col}${B}${model_label}${R}"
+row1_plain+="◆ ${model_label}"
 if [[ -n "$effort" ]]; then
     row1+=" ${GRY}${effort}${R}"
     row1_plain+=" ${effort}"
@@ -317,8 +356,8 @@ add_seg() {
     seg_plain+=("$2")
 }
 
-# Quota meters exist only on a Claude.ai subscription; on Bedrock rate_limits
-# is null, so both segments drop out entirely.
+# Quota meters exist only on a Claude.ai subscription; where rate_limits is
+# null, both segments drop out entirely.
 if [[ -n "$rl5_pct" || -n "$rl7_pct" ]]; then
     now=$(date +%s)
 fi

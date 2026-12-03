@@ -38,15 +38,11 @@ on every push to `main`, every pull request into `main`, and on demand.
 
 | Script | Purpose |
 |---|---|
-| `_aws-sso-common.sh` | Shared constants for AWS SSO (generated from `.tmpl`) |
 | `apply-settings.sh` | Re-apply template changes: `hydrate.sh --force`, then `setup-platform.sh` |
-| `aws-sso-preflight.sh` | Check SSO token validity before launching Claude Code |
-| `aws-sso-refresh.sh` | Smart AWS SSO login for `awsAuthRefresh` |
 | `handover-path.sh` | Resolves the handover-artifact path for the cwd (main-worktree root or cwd key); shared by `/handover` and `/rehydrate` |
-| `setup-platform.sh` | Configure platform-specific settings (macOS/Linux/WSL/Windows) |
+| `setup-platform.sh` | Activate the git hooks and, when `~/.claude-personal` exists, link the shared content into it |
 | `shellcheck.sh` | Lint the repository's shell files exactly as CI does, ignoring any personal shellcheck config |
-| `sso-cache-check.py` | AWS SSO cache walker for token validity checks |
-| `statusline.sh` | Two-row status line renderer; segments self-hide when their payload data is absent |
+| `statusline.sh` | Two-row status line renderer; segments self-hide when their payload data is absent. Badges the account: `personal` when `CLAUDE_CONFIG_DIR` names a directory other than `~/.claude`, and red when the account does not match `CLAUDE_WORK_ROOT` (`CLAUDE_SHARED_ROOTS` lists directories either account may use) |
 | `tests/statusline-test.sh` | Fixture-driven tests for `statusline.sh` (run directly, no framework) |
 
 ### Skills
@@ -123,24 +119,25 @@ are preserved across template updates. A key or list entry the template lists un
 `__remove__` is deleted instead (the header of `hydrate.sh` gives the format). `settings.json`
 itself is generated and gitignored, so it never reaches git.
 
-`hydrate.sh` also generates `settings.work.json` from `settings.work.json.tmpl`. It carries
-`env.AWS_PROFILE` and the `modelOverrides` ARN (the `MODEL_OVERRIDE_OPUS_5_5` key in `config.env`;
-an empty value is omitted), and is written wholesale rather than merged. A launcher such as the
-dotfiles `claude()` wrapper passes it with `--settings`, so these provider-specific values reach
-work sessions only; the shared `settings.json` stays provider-neutral.
+#### Two accounts side by side
 
-#### Two providers side by side
+`~/.claude` is the main account's config directory: the terminal `claude` and the desktop app share its sign-in. A
+second, personal account can run from its own config directory, `~/.claude-personal`, through `CLAUDE_CONFIG_DIR`.
+That directory existing is the opt-in; without it nothing below happens:
 
-The harness is built to serve two accounts from one `~/.claude`: work sessions on a cloud provider
-(AWS Bedrock) and personal sessions on a first-party Claude subscription. The split lives in the
-launchers, not here. The companion dotfiles template ships two
-zsh wrappers: `claude` loads the Bedrock environment and adds `settings.work.json`, and
-`claude-personal` strips that environment and runs on the subscription. Its README documents what
-each one sets and strips. Two consequences for this repo:
+```bash
+mkdir -m 700 ~/.claude-personal && bash ~/.claude/scripts/apply-settings.sh
+```
 
-- Keep `settings.json` provider-neutral. A provider-specific value goes in `settings.work.json`.
-- The wrappers call `scripts/aws-sso-preflight.sh` and read `settings.work.json`. Renaming or moving either breaks
-  the other repo.
+`hydrate.sh` then also writes `~/.claude-personal/settings.json`: `settings.json.tmpl` with
+`settings.personal.overlay.json.tmpl` layered on it (objects merge key by key with the overlay winning, arrays union,
+`__remove__` lists concatenate), merged into that file like the main one. The shipped overlay disables the Datadog
+MCP server and removes `env.AWS_PROFILE`. `setup-platform.sh` links `CLAUDE.md`, `agents`, `commands`, `skills`,
+`rules` and `plugins` into the directory, and stops if a link's path is already taken. Sessions, history and memory
+stay separate per account; hooks, rules and plugins are shared.
+
+The companion dotfiles template ships the launchers: `claude` runs the main account and `claude-personal` sets
+`CLAUDE_CONFIG_DIR=~/.claude-personal`. Its README documents them.
 
 The web-search plugin requires a reachable SearXNG instance; point `SEARXNG_URL` at it
 (self-hosted Docker or a cloud deployment).
@@ -151,21 +148,19 @@ The web-search plugin requires a reachable SearXNG instance; point `SEARXNG_URL`
 bash scripts/setup-platform.sh
 ```
 
-This activates the repo's git hooks (a repo-local `core.hooksPath .githooks`), then writes the
-platform-specific `awsAuthRefresh` path into the generated `settings.json`. It stops if
-`settings.json` is missing, so run `hydrate.sh` first.
+This activates the repo's git hooks (a repo-local `core.hooksPath .githooks`) and, when `~/.claude-personal`
+exists, links the shared content into it. It stops if `settings.json` is missing, so run `hydrate.sh` first.
 
 ### 5. Re-applying template changes later
 
 After pulling new template changes, preview them with `./hydrate.sh --diff`, then re-run the
-merge with platform settings preserved:
+merge:
 
 ```bash
 bash scripts/apply-settings.sh
 ```
 
-This runs `hydrate.sh --force`, then re-runs `setup-platform.sh` to re-inject the platform
-`awsAuthRefresh`.
+This runs `hydrate.sh --force`, then re-runs `setup-platform.sh`.
 
 **After pulling hook or permission changes**, run `bash scripts/apply-settings.sh` so `settings.json` picks up
 the new hook registrations and permission rules; hooks are template-wins, so the old registrations are replaced.
@@ -179,7 +174,9 @@ registers the guard that keeps its reviewer agents read-only, so install that pl
 hydrated before then still registers the old name and reports a hook error on each Bash call until you run
 `bash scripts/apply-settings.sh`. `session-topic.sh` and `session-topic-provisional.sh` are gone as well, with the
 tmux session topic they set: a `settings.json` hydrated before then reports a hook error on each prompt and at the
-end of each turn until you run `bash scripts/apply-settings.sh`.
+end of each turn until you run `bash scripts/apply-settings.sh`. The AWS Bedrock layer is gone too: the next
+`apply-settings.sh` removes `awsAuthRefresh` and the `Bash(aws bedrock-runtime *)` allow rule from `settings.json`,
+and a leftover `settings.work.json` or `scripts/_aws-sso-common.sh` is no longer read, so delete it by hand.
 
 ### 6. Install tools
 
@@ -225,7 +222,7 @@ handovers abandoned without an explicit retire.
 
 ## Local API-error telemetry
 
-Main-inference API errors (Bedrock/Anthropic 429s, 500s, connection failures) are retried
+Main-inference API errors (429s, 500s, connection failures) are retried
 inside the Claude Code client and **never** reach the `StopFailure`/`PostToolUseFailure`
 hooks — so `api-failure-log.sh` alone cannot see them. The only reliable local source of the
 status-code split is the OpenTelemetry `claude_code.api_error` event.
@@ -280,14 +277,10 @@ are `.gitignore`d in the template repo.
 
 | Template | Generated | Placeholders |
 |---|---|---|
-| `settings.json.tmpl` | `settings.json` | `__AWS_SSO_REFRESH_PATH__`, `__SEARXNG_URL__` |
-| `settings.work.json.tmpl` | `settings.work.json` | `__AWS_PROFILE__`, `__MODEL_OVERRIDE_OPUS_5_5__` |
+| `settings.json.tmpl` | `settings.json` | `__AWS_PROFILE__`, `__SEARXNG_URL__` |
+| `settings.personal.overlay.json.tmpl` | `~/.claude-personal/settings.json`, layered on `settings.json.tmpl` | the same |
 | `CLAUDE.md.tmpl` | `CLAUDE.md` | `__DOTFILES_REPO_URL__` |
-| `scripts/_aws-sso-common.sh.tmpl` | `scripts/_aws-sso-common.sh` | `__AWS_PROFILE__`, `__SSO_START_URL__` |
 | `skills/datadog-log-link/SKILL.md.tmpl` | `skills/datadog-log-link/SKILL.md` | `__DATADOG_SITE__`, `__DATADOG_EXAMPLE_SERVICE__` |
-
-`__AWS_SSO_REFRESH_PATH__` only seeds `awsAuthRefresh`: `setup-platform.sh` then overwrites it with the platform's
-`scripts/aws-sso-refresh.sh` command (wrapped in Git Bash on Windows), so leave `AWS_SSO_REFRESH_PATH` blank.
 
 ### C# language server
 

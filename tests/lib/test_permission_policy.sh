@@ -290,13 +290,17 @@ test_permission_policy_narrowed() {
             "__remove__ drops $rule, which older versions of this template allowed"
     done
     for rule in 'Bash(aws sso *)' 'Bash(aws sts *)' 'Bash(aws s3 ls *)' 'Bash(aws s3 cp *)' \
-            'Bash(aws bedrock-runtime *)' 'Bash(chmod +x ~/.claude/hooks/*)' 'Bash(chmod +x ~/.claude/scripts/*)' \
+            'Bash(chmod +x ~/.claude/hooks/*)' 'Bash(chmod +x ~/.claude/scripts/*)' \
             'Bash(dotnet build *)' 'Bash(dotnet add *)' 'Bash(dotnet run *)' 'Bash(dotnet list *)' \
             'Bash(dotnet nuget *)' 'Bash(dotnet package *)' 'Bash(cargo init *)' 'Bash(cargo check *)' \
             'Bash(cargo clippy *)' 'Bash(cargo fmt *)' 'Bash(cargo build *)' 'Bash(python3 -m *)' \
             'Bash(mktemp -d /tmp/claude-*)'; do
         assert_equals true "$(_pp_in .permissions.allow "$rule")" "the tmpl allows the narrow form $rule"
     done
+    assert_equals false "$(_pp_in .permissions.allow 'Bash(aws bedrock-runtime *)')" \
+        "the tmpl no longer allows Bash(aws bedrock-runtime *)"
+    assert_equals true "$(_pp_in '.__remove__.entries["permissions.allow"]' 'Bash(aws bedrock-runtime *)')" \
+        "__remove__ drops the live Bash(aws bedrock-runtime *)"
 }
 
 test_permission_policy_narrowed_behaviour() {

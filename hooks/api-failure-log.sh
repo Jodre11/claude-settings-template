@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# api-failure-log.sh — StopFailure hook. Appends one slim JSONL record per turn that ended on an API error (Bedrock
+# api-failure-log.sh — StopFailure hook. Appends one slim JSONL record per turn that ended on an API error (HTTP
 # 4xx/5xx, rate limits, auth): {ts, error, error_details, session_id, cwd}. It ignores every other event and never
 # stores the raw payload, tool inputs or message text.
 set -euo pipefail
