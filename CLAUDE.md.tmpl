@@ -73,10 +73,14 @@ If genuinely ambiguous, ask.
   reasonably be assumed (see Autonomy).
 - When you need URLs, documentation or current information, use the `web-search` skill rather than guessing or
   declining; it queries `$SEARXNG_URL` (see the README).
-- When a phase completes (design, planning or implementation) and it is a natural point to reset context, mention
-  `/handover` in the closing message — only at these phase seams, and never stop to offer it.
+- Rely on auto-compaction to manage context: do not suggest `/handover` at phase seams or because a session is
+  long. Mention it only when the session itself has to be closed and restarted, such as for a Claude Code upgrade.
 - In plans, gate only on irreversible, outward-facing or credential steps; for a judgement call, write the default
   and mark it as an assumption.
+- Prefer the repo over memory. What another developer working in a repo would need (conventions, gotchas,
+  decisions, how to run things) goes in that repo's `CLAUDE.md`, README or docs, not in a memory file. Keep memory
+  for what is about me or this machine and has no home in a repo. When an existing memory turns out to be repo
+  knowledge, move it into the repo and delete the memory.
 
 ## Autonomy
 

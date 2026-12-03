@@ -43,6 +43,11 @@ mcp-needs-auth-cache.json
 
 # CLI auth-refresh state: the OAuth refresh lock and the temp files it can leave, and the awsAuthRefresh result cache
 /.oauth_refresh.lock*
+
+# Organisation-managed policy and settings a claude.ai Team or Enterprise sign-in downloads, with their signature,
+# stamp and sync-time sidecars
+/policy-limits.json*
+/remote-settings.json*
 /.aws_auth_refresh-*.json
 
 # Telemetry and stats
@@ -67,6 +72,7 @@ projects/*/*.jsonl
 projects/*/sessions-index.json
 projects/**/[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-*/
 projects/*/.session-aliases
+projects/*/*.desktop-released.json
 
 # Claude Code's per-project memory names real organisations, repositories and people, and the git hooks exempt it from
 # the identity scan. To version it in a PRIVATE repository, uncomment the opt-in line; never in a public one.
