@@ -9,9 +9,8 @@
 _hy_fixture() {
     mkdir -p "$1"
     cp "$REPO_ROOT/hydrate.sh" "$1/hydrate.sh"
-    printf '%s\n' 'AWS_SSO_REFRESH_PATH=/fx/refresh.sh' 'AWS_PROFILE=' 'SEARXNG_URL=https://searx.test' \
-        'SSO_START_URL=https://sso.test/start' 'DATADOG_SITE=datadoghq.test' 'DATADOG_EXAMPLE_SERVICE=svc' \
-        'DOTFILES_REPO_URL=https://dotfiles.test' >"$1/config.env"
+    printf '%s\n' 'AWS_PROFILE=' 'SEARXNG_URL=https://searx.test' 'DATADOG_SITE=datadoghq.test' \
+        'DATADOG_EXAMPLE_SERVICE=svc' 'DOTFILES_REPO_URL=https://dotfiles.test' >"$1/config.env"
 }
 
 # _hy_run <dir> <flag> [VAR=value...]: run the scratch hydrate.sh with the given environment; sets HY_OUT (stdout
@@ -62,10 +61,9 @@ test_hydrate_settings_text_templates() {
     local tmp
     tmp=$(mktemp -d)
     _hy_fixture "$tmp"
-    mkdir -p "$tmp/scripts" "$tmp/skills/datadog-log-link"
+    mkdir -p "$tmp/skills/datadog-log-link"
     printf '%s\n' '{"permissions":{"allow":[]}}' >"$tmp/settings.json.tmpl"
     printf '%s\n' 'dotfiles: __DOTFILES_REPO_URL__' >"$tmp/CLAUDE.md.tmpl"
-    printf '%s\n' 'SSO_START_URL=__SSO_START_URL__' >"$tmp/scripts/_aws-sso-common.sh.tmpl"
     printf '%s\n' 'site: __DATADOG_SITE__' >"$tmp/skills/datadog-log-link/SKILL.md.tmpl"
 
     _hy_run "$tmp" --diff
@@ -80,8 +78,6 @@ test_hydrate_settings_text_templates() {
     _hy_run "$tmp" --force
     assert_equals 0 "$HY_RC" "hydrate --force renders the text templates"
     assert_equals "dotfiles: https://dotfiles.test" "$(cat "$tmp/CLAUDE.md")" "CLAUDE.md is rendered"
-    assert_equals "SSO_START_URL=https://sso.test/start" "$(cat "$tmp/scripts/_aws-sso-common.sh")" \
-        "_aws-sso-common.sh is rendered"
     assert_equals "site: datadoghq.test" "$(cat "$tmp/skills/datadog-log-link/SKILL.md")" "SKILL.md is rendered"
     assert_equals 600 "$(_hy_mode "$tmp/CLAUDE.md")" "a rendered text output is 0600"
 
@@ -317,13 +313,12 @@ test_hydrate_settings_fresh_clone() {
     local tmp
     tmp=$(mktemp -d)
     _hy_fixture "$tmp"
-    printf '%s\n' '{"awsAuthRefresh":"__AWS_SSO_REFRESH_PATH__","env":{"P":"__AWS_PROFILE__","S":"__SEARXNG_URL__"},
+    printf '%s\n' '{"env":{"P":"__AWS_PROFILE__","S":"__SEARXNG_URL__"},
         "permissions":{"allow":["A","gone"]},
         "__remove__":{"keys":[["sandbox"]],"entries":{"permissions.allow":["gone"]}}}' >"$tmp/settings.json.tmpl"
     _hy_run "$tmp" --force
     assert_equals 0 "$HY_RC" "hydrate --force succeeds with no settings.json"
     assert_matches 'NEW ' "$HY_OUT" "a missing settings.json is reported NEW"
-    assert_equals '"/fx/refresh.sh"' "$(_hy_q "$tmp" '.awsAuthRefresh')" "placeholders are substituted"
     assert_equals '{"S":"https://searx.test"}' "$(_hy_q "$tmp" '.env')" "an unset placeholder leaves no empty env value"
     assert_equals '["A"]' "$(_hy_q "$tmp" '.permissions.allow')" "__remove__ applies on a fresh clone"
     assert_equals 'false' "$(_hy_q "$tmp" 'has("__remove__")')" "__remove__ is not written on a fresh clone"
@@ -556,8 +551,9 @@ test_hydrate_settings_real_tmpl() {
     printf '%s\n' '{"env":{"API_TIMEOUT_MS":"1200000","AWS_PROFILE":"live-profile",
             "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB":"1"},
         "autoMode":{"environment":["$defaults","Live trusted infrastructure"]},
+        "awsAuthRefresh":"/home/fx/.claude/scripts/aws-sso-refresh.sh",
         "modelOverrides":{"m":"v"},
-        "permissions":{"allow":["Bash(git *)","Bash(local-only *)"]},
+        "permissions":{"allow":["Bash(git *)","Bash(local-only *)","Bash(aws bedrock-runtime *)"]},
         "sandbox":{"enabled":true,"allowedDomains":["pypi.org"]},"enabledPlugins":{"x@live-mkt":true},"model":"sonnet",
         "hooks":{"PostToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"injected"}]}]}}' \
         >"$tmp/settings.json"
@@ -566,7 +562,7 @@ test_hydrate_settings_real_tmpl() {
     assert_equals '{"enabled":true}' "$(_hy_q "$tmp" '.sandbox')" \
         "the dead sandbox.allowedDomains key is removed, and a fork's own sandbox setting is kept"
     assert_equals 'false' "$(_hy_q "$tmp" 'has("modelOverrides")')" "the live modelOverrides leave"
-    assert_equals 'false' "$(_hy_q "$tmp" '.env | has("AWS_PROFILE")')" "the live env.AWS_PROFILE leaves"
+    assert_equals '"live-profile"' "$(_hy_q "$tmp" '.env.AWS_PROFILE')" "the live env.AWS_PROFILE is kept"
     assert_equals 'false' "$(_hy_q "$tmp" '.env | has("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB")')" \
         "the live subprocess env scrub leaves"
     # shellcheck disable=SC2016 # $defaults is the literal autoMode token
@@ -575,7 +571,9 @@ test_hydrate_settings_real_tmpl() {
     # shellcheck disable=SC2016 # $defaults is the literal autoMode token
     assert_equals 'true' "$(_hy_q "$tmp" '.autoMode.allow | length > 1 and .[0] == "$defaults"')" \
         "the tmpl's autoMode.allow reaches a live file that already has an autoMode block"
-    assert_equals '"/fx/refresh.sh"' "$(_hy_q "$tmp" '.awsAuthRefresh')" "awsAuthRefresh stays shared"
+    assert_equals 'false' "$(_hy_q "$tmp" 'has("awsAuthRefresh")')" "the live awsAuthRefresh is removed"
+    assert_equals 'null' "$(_hy_q "$tmp" '.permissions.allow | index("Bash(aws bedrock-runtime *)")')" \
+        "the live bedrock-runtime allow rule is removed"
     assert_equals 'true' "$(_hy_q "$tmp" '.permissions.allow | index("Bash(local-only *)") != null')" \
         "a local-only allow rule is kept"
     assert_equals '"sonnet"' "$(_hy_q "$tmp" '.model')" "a local model choice is kept"
@@ -588,98 +586,160 @@ test_hydrate_settings_real_tmpl() {
     rm -rf "$tmp"
 }
 
-# Work-only values live in settings.work.json; the shared template carries no provider-specific env key.
+# The base template is the work account's file. Its one account-specific env key is the work AWS profile, which the
+# personal overlay removes; it carries no provider selection, model ARN or PAT.
 test_settings_tmpl_env_is_provider_neutral() {
-    assert_equals '[]' "$(jq -c '[.env | keys[] | select(test("^(AWS_|ANTHROPIC_|BEDROCK_)|_NUGET_PAT$"))]' \
-        "$REPO_ROOT/settings.json.tmpl")" "settings.json.tmpl env holds no AWS, Anthropic, Bedrock or PAT key"
+    assert_equals '["AWS_PROFILE"]' "$(jq -c '[.env | keys[] | select(test("^(AWS_|ANTHROPIC_|BEDROCK_)|_NUGET_PAT$"))]' \
+        "$REPO_ROOT/settings.json.tmpl")" "settings.json.tmpl env holds AWS_PROFILE and no other AWS, Anthropic, Bedrock or PAT key"
+    assert_equals '"__AWS_PROFILE__"' "$(jq -c '.env.AWS_PROFILE' "$REPO_ROOT/settings.json.tmpl")" \
+        "the work AWS profile comes from config.env"
+    assert_equals 'true' "$(jq -c '.__remove__.keys | index([["env","AWS_PROFILE"]]) != null' \
+        "$REPO_ROOT/settings.personal.overlay.json.tmpl")" "the personal overlay removes the work AWS profile"
+    assert_equals 'false' "$(jq -c '.__remove__.keys | index([["env","AWS_PROFILE"]]) != null' \
+        "$REPO_ROOT/settings.json.tmpl")" "the base template does not remove its own AWS profile"
 }
 
-# _hy_work <dir> <config-line...>: a hydrate fixture holding the real settings.work.json.tmpl, a minimal
-# settings.json.tmpl and a config.env made of the given lines.
-_hy_work() {
-    local d=$1
-    shift
-    _hy_fixture "$d"
-    printf '%s\n' "$@" >"$d/config.env"
-    printf '%s\n' '{"permissions":{"allow":[]}}' >"$d/settings.json.tmpl"
-    cp "$REPO_ROOT/settings.work.json.tmpl" "$d/settings.work.json.tmpl"
+# Bedrock is retired: hydrate.sh writes no work layer, and no stale settings.work.json.tmpl revives it.
+test_hydrate_settings_writes_no_work_layer() {
+    local tmp
+    tmp=$(mktemp -d)
+    _hy_fixture "$tmp"
+    printf '%s\n' '{"permissions":{"allow":[]}}' >"$tmp/settings.json.tmpl"
+    printf '%s\n' '{"env":{"AWS_PROFILE":"x"}}' >"$tmp/settings.work.json.tmpl"
+    _hy_run "$tmp" --force
+    assert_equals 0 "$HY_RC" "hydrate --force succeeds beside a stray settings.work.json.tmpl"
+    if [[ -e "$tmp/settings.work.json" ]]; then
+        fail "hydrate writes no settings.work.json" "$tmp/settings.work.json exists"
+    else
+        pass "hydrate writes no settings.work.json"
+    fi
+    assert_not_matches 'settings\.work' "$HY_OUT" "hydrate no longer mentions the work layer"
+    rm -rf "$tmp"
 }
 
-# _hy_wq <dir> <filter>: print jq -S -c <filter> over <dir>/settings.work.json, or <missing> when there is none.
-_hy_wq() {
-    if [[ -f "$1/settings.work.json" ]]; then
-        jq -S -c "$2" "$1/settings.work.json"
+# _hy_pq <dir> <filter>: print jq -S -c <filter> over <dir>/personal/settings.json, or <missing> when there is none.
+_hy_pq() {
+    if [[ -f "$1/personal/settings.json" ]]; then
+        jq -S -c "$2" "$1/personal/settings.json"
     else
         printf '<missing>'
     fi
 }
 
-test_hydrate_settings_work_layer() {
+# _hy_overlay <dir>: a hydrate fixture with a base template, a personal overlay and a personal directory at
+# <dir>/personal. Run it with CLAUDE_PERSONAL_DIR=<dir>/personal, so the live personal directory is never touched.
+_hy_overlay() {
+    _hy_fixture "$1"
+    mkdir -p "$1/personal"
+    printf '%s\n' '{"env":{"AWS_PROFILE":"work","KEEP":"k"},"permissions":{"allow":["A"]},
+        "enabledMcpjsonServers":["datadog","other"],"enabledPlugins":{"p@m":true},
+        "__remove__":{"keys":[["sandbox"]],"entries":{"enabledMcpjsonServers":["aspire"]}}}' \
+        >"$1/settings.json.tmpl"
+    printf '%s\n' '{"disabledMcpjsonServers":["datadog"],"permissions":{"allow":["P"]},
+        "enabledPlugins":{"p@m":false},
+        "__remove__":{"keys":[["env","AWS_PROFILE"]],"entries":{"enabledMcpjsonServers":["datadog"]}}}' \
+        >"$1/settings.personal.overlay.json.tmpl"
+}
+
+test_hydrate_settings_personal_overlay() {
     local tmp
     tmp=$(mktemp -d)
-    _hy_work "$tmp" 'AWS_PROFILE=work-profile' 'MODEL_OVERRIDE_OPUS_5_5=o55'
-    _hy_run "$tmp" --force
-    assert_equals 0 "$HY_RC" "hydrate --force writes the work layer"
-    assert_equals '{"AWS_PROFILE":"work-profile"}' "$(_hy_wq "$tmp" '.env')" "the work layer carries AWS_PROFILE"
-    assert_equals '{"claude-opus-5-5":"o55"}' "$(_hy_wq "$tmp" '.modelOverrides')" \
-        "the work layer maps Opus 5.5, and only Opus 5.5, to its override"
-    assert_equals '[]' "$(_hy_wq "$tmp" '[.. | strings | select(test("__[A-Z0-9_]+__"))]')" \
-        "every work-layer placeholder is substituted"
-    assert_equals 600 "$(_hy_mode "$tmp/settings.work.json")" "the work layer is mode 0600"
-    _hy_run "$tmp" --force
-    assert_matches "UNCHANGED $tmp/settings.work.json" "$HY_OUT" "a second run leaves the work layer unchanged"
-    printf '%s\n' '{"env":{"AWS_PROFILE":"hand-edit"},"extra":true}' >"$tmp/settings.work.json"
-    _hy_run "$tmp" --force
-    assert_equals '["env","modelOverrides"]' "$(_hy_wq "$tmp" 'keys')" "hydrate is the work layer's only writer"
-    assert_equals '"work-profile"' "$(_hy_wq "$tmp" '.env.AWS_PROFILE')" "a hand edit is overwritten"
+    _hy_overlay "$tmp"
+    printf '%s\n' '{"sandbox":{"x":1},"enabledMcpjsonServers":["aspire","local"]}' >"$tmp/personal/settings.json"
+    _hy_run "$tmp" --force "CLAUDE_PERSONAL_DIR=$tmp/personal"
+    assert_equals 0 "$HY_RC" "hydrate --force writes both outputs"
+    assert_equals '{"KEEP":"k"}' "$(_hy_pq "$tmp" '.env')" "personal: the overlay's __remove__ key drops env.AWS_PROFILE"
+    assert_equals '["A","P"]' "$(_hy_pq "$tmp" '.permissions.allow')" "personal: arrays union, base entries first"
+    assert_equals '["local","other"]' "$(_hy_pq "$tmp" '.enabledMcpjsonServers')" \
+        "personal: base and overlay __remove__ entries both apply, to template and existing values alike"
+    assert_equals '["datadog"]' "$(_hy_pq "$tmp" '.disabledMcpjsonServers')" "personal: an overlay-only key is added"
+    assert_equals '{"p@m":false}' "$(_hy_pq "$tmp" '.enabledPlugins')" "personal: the overlay wins inside an object"
+    assert_equals 'false' "$(_hy_pq "$tmp" 'has("sandbox") or has("__remove__")')" \
+        "personal: the base's __remove__ keys still apply, and __remove__ is never written"
+    assert_equals 600 "$(_hy_mode "$tmp/personal/settings.json")" "the personal output is mode 0600"
+    assert_equals '{"AWS_PROFILE":"work","KEEP":"k"}' "$(_hy_q "$tmp" '.env')" "work: env is untouched by the overlay"
+    assert_equals '["datadog","other"]' "$(_hy_q "$tmp" '.enabledMcpjsonServers')" "work: the server stays enabled"
+    assert_equals '["A"]' "$(_hy_q "$tmp" '.permissions.allow')" "work: no overlay entry leaks in"
+    assert_equals 'false' "$(_hy_q "$tmp" 'has("disabledMcpjsonServers")')" "work: no overlay key leaks in"
+    _hy_run "$tmp" --force "CLAUDE_PERSONAL_DIR=$tmp/personal"
+    assert_matches "UNCHANGED $tmp/personal/settings.json" "$HY_OUT" "a second run leaves the personal output unchanged"
     rm -rf "$tmp"
 }
 
-test_hydrate_settings_work_layer_all_empty() {
+test_hydrate_settings_personal_skipped_without_directory() {
     local tmp
     tmp=$(mktemp -d)
-    _hy_work "$tmp" 'AWS_PROFILE=' 'MODEL_OVERRIDE_OPUS_5_5='
-    _hy_run "$tmp" --force
-    assert_equals 0 "$HY_RC" "hydrate --force succeeds with every work value empty"
-    assert_equals '{}' "$(_hy_wq "$tmp" '.')" "an all-empty config writes {}"
-    rm -rf "$tmp"
-}
-
-test_hydrate_settings_work_layer_empty_override() {
-    local tmp
-    tmp=$(mktemp -d)
-    _hy_work "$tmp" 'AWS_PROFILE=work-profile' 'MODEL_OVERRIDE_OPUS_5_5='
-    _hy_run "$tmp" --force
-    assert_equals '["env"]' "$(_hy_wq "$tmp" 'keys')" "an empty override value drops the entry and its emptied object"
-    rm -rf "$tmp"
-}
-
-# Retired Opus models stay out of the work layer.
-test_settings_work_tmpl_overrides_only_current_opus() {
-    assert_equals '["claude-opus-5-5"]' "$(jq -c '.modelOverrides | keys' "$REPO_ROOT/settings.work.json.tmpl")" \
-        "settings.work.json.tmpl overrides only Opus 5.5"
-}
-
-test_hydrate_settings_work_layer_preview() {
-    local tmp
-    tmp=$(mktemp -d)
-    _hy_work "$tmp" 'AWS_PROFILE=work-profile'
-    _hy_run "$tmp" --diff
-    assert_equals 0 "$HY_RC" "--diff succeeds with no work layer yet"
-    assert_matches "NEW $tmp/settings.work.json" "$HY_OUT" "--diff reports the work layer NEW"
-    assert_equals '<missing>' "$(_hy_wq "$tmp" '.')" "--diff writes no work layer"
-    rm -rf "$tmp"
-}
-
-test_hydrate_settings_work_layer_ignore_rules() {
-    if git -C "$REPO_ROOT" check-ignore -q -- settings.work.json; then
-        pass "settings.work.json is gitignored"
+    _hy_overlay "$tmp"
+    rmdir "$tmp/personal"
+    _hy_run "$tmp" --force "CLAUDE_PERSONAL_DIR=$tmp/personal"
+    assert_equals 0 "$HY_RC" "hydrate --force succeeds with no personal directory"
+    assert_matches "SKIP $tmp/personal/settings.json \(no personal directory\)" "$HY_OUT" "the skip is reported"
+    if [[ -e "$tmp/personal" ]]; then
+        fail "hydrate does not create the personal directory" "$tmp/personal exists"
     else
-        fail "settings.work.json is gitignored" "no .gitignore rule matches it"
+        pass "hydrate does not create the personal directory"
     fi
-    if git -C "$REPO_ROOT" check-ignore -q -- settings.work.json.tmpl; then
-        fail "settings.work.json.tmpl is tracked" "a .gitignore rule matches it"
+    assert_equals '["A"]' "$(_hy_q "$tmp" '.permissions.allow')" "the work output is still written"
+    rm -rf "$tmp"
+}
+
+test_hydrate_settings_personal_silent_without_overlay() {
+    local tmp
+    tmp=$(mktemp -d)
+    _hy_overlay "$tmp"
+    rm "$tmp/settings.personal.overlay.json.tmpl"
+    _hy_run "$tmp" --force "CLAUDE_PERSONAL_DIR=$tmp/personal"
+    assert_equals 0 "$HY_RC" "hydrate --force succeeds with no overlay"
+    assert_not_matches 'personal' "$HY_OUT" "no overlay: the personal output is not mentioned"
+    assert_equals '<missing>' "$(_hy_pq "$tmp" '.')" "no overlay: no personal output is written"
+    rm -rf "$tmp"
+}
+
+test_hydrate_settings_personal_preview() {
+    local tmp
+    tmp=$(mktemp -d)
+    _hy_overlay "$tmp"
+    _hy_run "$tmp" --diff "CLAUDE_PERSONAL_DIR=$tmp/personal"
+    assert_equals 0 "$HY_RC" "--diff succeeds with no personal output yet"
+    assert_matches "NEW $tmp/personal/settings.json" "$HY_OUT" "--diff reports the personal output NEW"
+    assert_equals '<missing>' "$(_hy_pq "$tmp" '.')" "--diff writes no personal output"
+    rm -rf "$tmp"
+}
+
+test_hydrate_settings_personal_malformed_overlay_writes_nothing() {
+    local tmp
+    tmp=$(mktemp -d)
+    _hy_overlay "$tmp"
+    printf '%s\n' '{"__remove__":{"keys":"env"}}' >"$tmp/settings.personal.overlay.json.tmpl"
+    _hy_run "$tmp" --force "CLAUDE_PERSONAL_DIR=$tmp/personal"
+    if [[ "$HY_RC" -ne 0 ]]; then
+        pass "a malformed overlay __remove__ fails the run"
     else
-        pass "settings.work.json.tmpl is tracked"
+        fail "a malformed overlay __remove__ fails the run" "hydrate exited 0"
     fi
+    assert_equals '<missing>' "$(_hy_pq "$tmp" '.')" "a malformed overlay writes no personal output"
+    rm -rf "$tmp"
+}
+
+# The real overlay over the real template: a personal session gets no Datadog MCP server and no work AWS profile.
+test_hydrate_settings_real_personal_overlay() {
+    local tmp
+    tmp=$(mktemp -d)
+    _hy_fixture "$tmp"
+    mkdir -p "$tmp/personal"
+    printf '%s\n' 'AWS_PROFILE=work-profile' 'SEARXNG_URL=https://searx.test' >"$tmp/config.env"
+    cp "$REPO_ROOT/settings.json.tmpl" "$REPO_ROOT/settings.personal.overlay.json.tmpl" "$tmp/"
+    _hy_run "$tmp" --force "CLAUDE_PERSONAL_DIR=$tmp/personal"
+    assert_equals 0 "$HY_RC" "the real overlay hydrates over the real tmpl"
+    assert_equals '["datadog"]' "$(_hy_pq "$tmp" '.disabledMcpjsonServers')" "personal: Datadog is disabled"
+    assert_equals 'null' "$(_hy_pq "$tmp" '.enabledMcpjsonServers // [] | index("datadog")')" \
+        "personal: Datadog is not enabled"
+    assert_equals 'false' "$(_hy_pq "$tmp" '.env | has("AWS_PROFILE")')" "personal: no AWS profile"
+    assert_equals '"work-profile"' "$(_hy_q "$tmp" '.env.AWS_PROFILE')" "work: the AWS profile from config.env"
+    assert_equals '[]' "$(_hy_pq "$tmp" '[.. | strings | select(test("__[A-Z0-9_]+__"))]')" \
+        "personal: every placeholder is substituted"
+    assert_equals "$(_hy_q "$tmp" '.hooks')" "$(_hy_pq "$tmp" '.hooks')" "personal: the hooks are the work output's"
+    assert_equals "$(_hy_q "$tmp" '.permissions')" "$(_hy_pq "$tmp" '.permissions')" \
+        "personal: the permission rules are the work output's"
+    rm -rf "$tmp"
 }

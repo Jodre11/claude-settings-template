@@ -14,14 +14,10 @@ The tests pin values in `settings.json.tmpl`, so a one-line toggle can fail CI.
 
 - **`settings.json`** (untracked; generated per machine by `hydrate.sh` from `settings.json.tmpl`) — cross-platform
   settings. All paths use `~` (expanded by Claude Code for permissions, by the shell for hooks and the status line).
-  Never put absolute or `$HOME` paths here — except `awsAuthRefresh`, which `scripts/setup-platform.sh` writes (below).
+  Never put absolute or `$HOME` paths here.
 - **`settings.local.json`** — Claude Code reads it only as a project's local settings
   (`<project>/.claude/settings.local.json`). `~/.claude/settings.local.json` is never a user-level layer, though it is
   read as project-local settings when cwd is `$HOME`.
-- **`awsAuthRefresh`** — written into `settings.json` by `scripts/setup-platform.sh` with a platform-specific absolute
-  path. On Windows, Claude Code passes this to CMD (not bash), so `~` and `$HOME` do not expand — the script wraps it
-  with Git Bash and uses absolute Windows paths. On macOS/Linux/WSL it runs through the shell, so absolute paths work
-  directly. `settings.json` is gitignored, so the per-machine value never reaches git.
 - **Hooks** — hook commands run via `sh -c`, where `~` and `$HOME` expand in `command` values; the hook scripts use
   `#!/usr/bin/env bash` shebangs.
 

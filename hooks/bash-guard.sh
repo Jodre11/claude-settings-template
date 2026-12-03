@@ -60,7 +60,8 @@ if (( text_heredoc )); then
         fi
         hd_norm=$(normalise_path "$hd_abs")
         hd_res=$(resolve_path "$hd_norm")
-        if [[ "$hd_norm" == */.claude/settings.json || "$hd_res" == */.claude/settings.json ]]; then
+        if [[ "$hd_norm" == */.claude/settings.json || "$hd_res" == */.claude/settings.json
+            || "$hd_norm" == */.claude-personal/settings.json || "$hd_res" == */.claude-personal/settings.json ]]; then
             msg="GENERATED FILE: '$hd_tgt' is a Claude Code settings.json, generated from settings.json.tmpl; a Bash"
             msg+=" heredoc write skips its edit check. Write it with Edit or Write, which ask, or edit"
             msg+=" settings.json.tmpl and run scripts/apply-settings.sh."

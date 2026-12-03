@@ -1,7 +1,7 @@
 {
-  "awsAuthRefresh": "__AWS_SSO_REFRESH_PATH__",
   "env": {
     "API_TIMEOUT_MS": "1200000",
+    "AWS_PROFILE": "__AWS_PROFILE__",
     "BASH_MAX_TIMEOUT_MS": "1800000",
     "CLAUDE_CODE_DISABLE_BG_EXIT_HANDOFF": "1",
     "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
@@ -63,7 +63,6 @@
       "Bash(aws sts *)",
       "Bash(aws s3 ls *)",
       "Bash(aws s3 cp *)",
-      "Bash(aws bedrock-runtime *)",
       "Bash(md2clip *)",
       "Bash(xxd *)",
       "Bash(sort *)",
@@ -382,14 +381,15 @@
     "keys": [
       ["sandbox", "allowedDomains"],
       ["env", "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH"],
-      ["env", "AWS_PROFILE"],
       ["env", "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"],
-      ["modelOverrides"]
+      ["modelOverrides"],
+      ["awsAuthRefresh"]
     ],
     "entries": {
       "permissions.allow": [
         "Bash(read-only commands)",
         "Bash(mkdir -p /tmp/claude-*)",
+        "Bash(aws bedrock-runtime *)",
         "Bash(rm /tmp/claude-*)",
         "Bash(rm -f /tmp/claude-*)",
         "Bash(rm -rf /tmp/claude-*)",

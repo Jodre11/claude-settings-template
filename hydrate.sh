@@ -15,13 +15,15 @@
 #       "keys":    jq paths to delete, e.g. ["sandbox"] or ["env", "X"]
 #       "entries": dotted array path -> values to drop, e.g. "permissions.allow": ["Bash(x *)"]
 #     Any other shape stops the run before anything is written.
-# settings.work.json.tmpl is not merged: settings.work.json is wholly generated (hydrate is its only writer). Each
-# empty value is dropped, then each emptied object; an all-empty result is written as {}. The dotfiles claude()
-# wrapper passes it with --settings, so it reaches work sessions only.
+# settings.personal.overlay.json.tmpl, when present, yields a second output for a personal account that runs from its
+# own config directory (CLAUDE_CONFIG_DIR): $CLAUDE_PERSONAL_DIR/settings.json, default ~/.claude-personal. The
+# overlay is layered on settings.json.tmpl (objects merge key by key with the overlay winning, arrays union,
+# __remove__.keys and __remove__.entries concatenate), and the result is merged into that directory's existing
+# settings.json exactly as above. The directory's existence is the opt-in: without it the output is skipped.
 # The output is key-sorted (jq -S), and the comparison with the existing file ignores key order.
 #
-# CLAUDE.md.tmpl, scripts/_aws-sso-common.sh.tmpl and skills/datadog-log-link/SKILL.md.tmpl are rendered: their
-# placeholders are replaced and the output is overwritten.
+# CLAUDE.md.tmpl and skills/datadog-log-link/SKILL.md.tmpl are rendered: their placeholders are replaced and the
+# output is overwritten.
 #
 # Every NEW or CHANGED report prints its diff. A write goes to a temp file beside the output and is then moved over
 # it, so each output is mode 0600 and a failed write leaves it as it was: hydrate.sh then prints FAIL and exits 1. An
@@ -37,6 +39,7 @@ shopt -u patsub_replacement 2>/dev/null || true
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 CONFIG_FILE="$SCRIPT_DIR/config.env"
+PERSONAL_DIR="${CLAUDE_PERSONAL_DIR:-$HOME/.claude-personal}"
 MODE="interactive"
 HY_TMP=""
 
@@ -72,13 +75,8 @@ substitute_placeholders() {
     local content="$1"
 
     # settings.json
-    content="${content//__AWS_SSO_REFRESH_PATH__/${AWS_SSO_REFRESH_PATH:-}}"
     content="${content//__AWS_PROFILE__/${AWS_PROFILE:-}}"
     content="${content//__SEARXNG_URL__/${SEARXNG_URL:-}}"
-    content="${content//__MODEL_OVERRIDE_OPUS_5_5__/${MODEL_OVERRIDE_OPUS_5_5:-}}"
-
-    # _aws-sso-common.sh
-    content="${content//__SSO_START_URL__/${SSO_START_URL:-}}"
 
     # datadog-log-link SKILL.md
     content="${content//__DATADOG_SITE__/${DATADOG_SITE:-}}"
@@ -228,20 +226,30 @@ def checked_remove:
 | with_entries(select(.value != null))
 '
 
-# Hydrate settings.json: merge the placeholder-substituted template into the existing file (or {}), then
+# Overlay filter: input is [base, overlay]. See the header for the layering rules.
+# shellcheck disable=SC2016  # $b, $o, $k ... are jq variables, not shell expansions
+LAYER_FILTER='
+def layer($o):
+    . as $b
+    | reduce ($o | keys_unsorted[]) as $k ($b;
+        $b[$k] as $bv | $o[$k] as $ov
+        | if $k == "__remove__" and ($bv | type) == "object" and ($ov | type) == "object" then
+              .[$k] = ($bv + $ov + {
+                  keys: (($bv.keys // []) + ($ov.keys // [])),
+                  entries: (reduce (($ov.entries // {}) | to_entries[]) as $e ($bv.entries // {};
+                      .[$e.key] = ((.[$e.key] // []) + $e.value)))
+              })
+          elif ($bv | type) == "object" and ($ov | type) == "object" then .[$k] = ($bv | layer($ov))
+          elif ($bv | type) == "array" and ($ov | type) == "array" then .[$k] = ($bv + ($ov - $bv))
+          else .[$k] = $ov
+          end);
+.[1] as $overlay | .[0] | layer($overlay)
+'
+
+# merge_into <tmpl-content> <output>: merge the placeholder-substituted template content into <output> (or {}), then
 # preview and write the key-sorted result.
-hydrate_settings_json() {
-    local tmpl="$SCRIPT_DIR/settings.json.tmpl"
-    local output="$SCRIPT_DIR/settings.json"
-
-    if [[ ! -f "$tmpl" ]]; then
-        echo "  SKIP $tmpl (not found)"
-        return
-    fi
-
-    local tmpl_content
-    tmpl_content=$(cat "$tmpl")
-    tmpl_content=$(substitute_placeholders "$tmpl_content")
+merge_into() {
+    local tmpl_content="$1" output="$2"
 
     local existing='{}'
     if [[ -f "$output" ]]; then
@@ -258,39 +266,51 @@ hydrate_settings_json() {
     fi
 }
 
-# Work-layer filter: drop null and empty-string values inside each top-level object, then every emptied object.
-# shellcheck disable=SC2016  # no shell expansion is intended inside the jq program
-WORK_FILTER='
-map_values(if type == "object" then with_entries(select(.value != null and .value != "")) else . end)
-| with_entries(select(.value != null and .value != "" and .value != {}))
-'
-
-# Hydrate settings.work.json: substitute the template's placeholders, filter, then preview and write the key-sorted
-# result. Never merged with the existing file.
-hydrate_work_settings() {
-    local tmpl="$SCRIPT_DIR/settings.work.json.tmpl"
-    local output="$SCRIPT_DIR/settings.work.json"
+# Hydrate settings.json from settings.json.tmpl.
+hydrate_settings_json() {
+    local tmpl="$SCRIPT_DIR/settings.json.tmpl"
 
     if [[ ! -f "$tmpl" ]]; then
         echo "  SKIP $tmpl (not found)"
         return
     fi
 
-    local content
-    content=$(cat "$tmpl")
-    content=$(substitute_placeholders "$content")
-    local generated
-    generated=$(jq -S "$WORK_FILTER" <<<"$content")
-    preview_and_write "$output" "$generated" || true
+    local tmpl_content
+    tmpl_content=$(cat "$tmpl")
+    tmpl_content=$(substitute_placeholders "$tmpl_content")
+    merge_into "$tmpl_content" "$SCRIPT_DIR/settings.json"
+}
+
+# Hydrate the personal account's settings.json: settings.json.tmpl with settings.personal.overlay.json.tmpl layered
+# on it. Silent when there is no overlay; skipped, with a line, when the personal directory does not exist.
+hydrate_personal_settings() {
+    local base="$SCRIPT_DIR/settings.json.tmpl"
+    local overlay="$SCRIPT_DIR/settings.personal.overlay.json.tmpl"
+    local output="$PERSONAL_DIR/settings.json"
+
+    if [[ ! -f "$base" || ! -f "$overlay" ]]; then
+        return
+    fi
+    if [[ ! -d "$PERSONAL_DIR" ]]; then
+        echo "  SKIP $output (no personal directory)"
+        return
+    fi
+
+    local base_content overlay_content layered
+    base_content=$(cat "$base")
+    base_content=$(substitute_placeholders "$base_content")
+    overlay_content=$(cat "$overlay")
+    overlay_content=$(substitute_placeholders "$overlay_content")
+    layered=$(jq -s "$LAYER_FILTER" <(printf '%s\n' "$base_content") <(printf '%s\n' "$overlay_content"))
+    merge_into "$layered" "$output"
 }
 
 echo "Hydrating templates from config.env..."
 echo ""
 
 hydrate_settings_json
-hydrate_work_settings
+hydrate_personal_settings
 hydrate_text_template "$SCRIPT_DIR/CLAUDE.md.tmpl"
-hydrate_text_template "$SCRIPT_DIR/scripts/_aws-sso-common.sh.tmpl"
 hydrate_text_template "$SCRIPT_DIR/skills/datadog-log-link/SKILL.md.tmpl"
 
 echo ""
