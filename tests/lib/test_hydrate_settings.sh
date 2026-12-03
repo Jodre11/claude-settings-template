@@ -538,7 +538,7 @@ test_hydrate_settings_real_tmpl() {
     assert_equals '{"enabled":true}' "$(_hy_q "$tmp" '.sandbox')" \
         "the dead sandbox.allowedDomains key is removed, and a fork's own sandbox setting is kept"
     assert_equals 'false' "$(_hy_q "$tmp" 'has("modelOverrides")')" "the live modelOverrides leave"
-    assert_equals 'false' "$(_hy_q "$tmp" '.env | has("AWS_PROFILE")')" "the live env.AWS_PROFILE leaves"
+    assert_equals '"live-profile"' "$(_hy_q "$tmp" '.env.AWS_PROFILE')" "the live env.AWS_PROFILE is kept"
     assert_equals 'false' "$(_hy_q "$tmp" '.env | has("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB")')" \
         "the live subprocess env scrub leaves"
     # shellcheck disable=SC2016 # $defaults is the literal autoMode token
@@ -557,10 +557,17 @@ test_hydrate_settings_real_tmpl() {
     rm -rf "$tmp"
 }
 
-# Work-only values live in settings.work.json; the shared template carries no provider-specific env key.
+# The base template is the work account's file. Its one account-specific env key is the work AWS profile, which the
+# personal overlay removes; it carries no provider selection, model ARN or PAT.
 test_settings_tmpl_env_is_provider_neutral() {
-    assert_equals '[]' "$(jq -c '[.env | keys[] | select(test("^(AWS_|ANTHROPIC_|BEDROCK_)|_NUGET_PAT$"))]' \
-        "$REPO_ROOT/settings.json.tmpl")" "settings.json.tmpl env holds no AWS, Anthropic, Bedrock or PAT key"
+    assert_equals '["AWS_PROFILE"]' "$(jq -c '[.env | keys[] | select(test("^(AWS_|ANTHROPIC_|BEDROCK_)|_NUGET_PAT$"))]' \
+        "$REPO_ROOT/settings.json.tmpl")" "settings.json.tmpl env holds AWS_PROFILE and no other AWS, Anthropic, Bedrock or PAT key"
+    assert_equals '"__AWS_PROFILE__"' "$(jq -c '.env.AWS_PROFILE' "$REPO_ROOT/settings.json.tmpl")" \
+        "the work AWS profile comes from config.env"
+    assert_equals 'true' "$(jq -c '.__remove__.keys | index([["env","AWS_PROFILE"]]) != null' \
+        "$REPO_ROOT/settings.personal.overlay.json.tmpl")" "the personal overlay removes the work AWS profile"
+    assert_equals 'false' "$(jq -c '.__remove__.keys | index([["env","AWS_PROFILE"]]) != null' \
+        "$REPO_ROOT/settings.json.tmpl")" "the base template does not remove its own AWS profile"
 }
 
 # _hy_work <dir> <config-line...>: a hydrate fixture holding the real settings.work.json.tmpl, a minimal
@@ -772,6 +779,7 @@ test_hydrate_settings_real_personal_overlay() {
     assert_equals 'null' "$(_hy_pq "$tmp" '.enabledMcpjsonServers // [] | index("datadog")')" \
         "personal: Datadog is not enabled"
     assert_equals 'false' "$(_hy_pq "$tmp" '.env | has("AWS_PROFILE")')" "personal: no AWS profile"
+    assert_equals '"work-profile"' "$(_hy_q "$tmp" '.env.AWS_PROFILE')" "work: the AWS profile from config.env"
     assert_equals '[]' "$(_hy_pq "$tmp" '[.. | strings | select(test("__[A-Z0-9_]+__"))]')" \
         "personal: every placeholder is substituted"
     assert_equals "$(_hy_q "$tmp" '.hooks')" "$(_hy_pq "$tmp" '.hooks')" "personal: the hooks are the work output's"

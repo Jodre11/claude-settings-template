@@ -6,11 +6,13 @@
 #   row 2  <context bar> <pct> of <size> · <status>  │  metrics…
 #
 # Row 1 always shows model, effort and the untruncated path. Row 2 segments
-# self-hide when their payload data is absent, so Bedrock (no rate_limits)
-# and a personal subscription render from one code path.
+# self-hide when their payload data is absent, so a provider that reports no
+# rate_limits renders from the same code path.
 #
-# Account badge: a session that is not on Bedrock opens row 1 with a pink
-# "personal" badge; a Bedrock session carries none and loses no width. With
+# Account badge: the account is the config directory. A session whose
+# CLAUDE_CONFIG_DIR names a directory other than ~/.claude (the personal
+# account's ~/.claude-personal) opens row 1 with a pink "personal" badge; a
+# session in ~/.claude, the work account, carries none and loses no width. With
 # CLAUDE_WORK_ROOT set (the directory that holds the work clones), a session on
 # the wrong account for its directory gets a red badge instead: a personal one
 # inside the work root, or a work one in a repository outside it.
@@ -302,9 +304,11 @@ warn=""
 # A work session is flagged only inside a repository, so one started in $HOME
 # or a scratch directory stays quiet.
 work_root=${CLAUDE_WORK_ROOT:-}
+config_dir=${CLAUDE_CONFIG_DIR:-}
+config_dir=${config_dir%/}
 badge=""
 badge_col=$RED_BADGE
-if [[ "${CLAUDE_CODE_USE_BEDROCK:-}" == 1 ]]; then
+if [[ -z "$config_dir" || "$config_dir" == "$HOME/.claude" ]]; then
     if [[ -n "$work_root" && -n "$branch" ]] && ! under_root "$cwd" "$work_root" \
         && ! under_root "$cwd" "${CLAUDE_SHARED_ROOTS:-}"; then
         badge="work in personal repo"
