@@ -9,9 +9,8 @@
 _hy_fixture() {
     mkdir -p "$1"
     cp "$REPO_ROOT/hydrate.sh" "$1/hydrate.sh"
-    printf '%s\n' 'AWS_SSO_REFRESH_PATH=/fx/refresh.sh' 'AWS_PROFILE=' 'SEARXNG_URL=https://searx.test' \
-        'SSO_START_URL=https://sso.test/start' 'DATADOG_SITE=datadoghq.test' 'DATADOG_EXAMPLE_SERVICE=svc' \
-        'DOTFILES_REPO_URL=https://dotfiles.test' >"$1/config.env"
+    printf '%s\n' 'AWS_PROFILE=' 'SEARXNG_URL=https://searx.test' 'DATADOG_SITE=datadoghq.test' \
+        'DATADOG_EXAMPLE_SERVICE=svc' 'DOTFILES_REPO_URL=https://dotfiles.test' >"$1/config.env"
 }
 
 # _hy_run <dir> <flag> [VAR=value...]: run the scratch hydrate.sh with the given environment; sets HY_OUT (stdout
@@ -62,10 +61,9 @@ test_hydrate_settings_text_templates() {
     local tmp
     tmp=$(mktemp -d)
     _hy_fixture "$tmp"
-    mkdir -p "$tmp/scripts" "$tmp/skills/datadog-log-link"
+    mkdir -p "$tmp/skills/datadog-log-link"
     printf '%s\n' '{"permissions":{"allow":[]}}' >"$tmp/settings.json.tmpl"
     printf '%s\n' 'dotfiles: __DOTFILES_REPO_URL__' >"$tmp/CLAUDE.md.tmpl"
-    printf '%s\n' 'SSO_START_URL=__SSO_START_URL__' >"$tmp/scripts/_aws-sso-common.sh.tmpl"
     printf '%s\n' 'site: __DATADOG_SITE__' >"$tmp/skills/datadog-log-link/SKILL.md.tmpl"
 
     _hy_run "$tmp" --diff
@@ -80,8 +78,6 @@ test_hydrate_settings_text_templates() {
     _hy_run "$tmp" --force
     assert_equals 0 "$HY_RC" "hydrate --force renders the text templates"
     assert_equals "dotfiles: https://dotfiles.test" "$(cat "$tmp/CLAUDE.md")" "CLAUDE.md is rendered"
-    assert_equals "SSO_START_URL=https://sso.test/start" "$(cat "$tmp/scripts/_aws-sso-common.sh")" \
-        "_aws-sso-common.sh is rendered"
     assert_equals "site: datadoghq.test" "$(cat "$tmp/skills/datadog-log-link/SKILL.md")" "SKILL.md is rendered"
     assert_equals 600 "$(_hy_mode "$tmp/CLAUDE.md")" "a rendered text output is 0600"
 
@@ -289,13 +285,12 @@ test_hydrate_settings_fresh_clone() {
     local tmp
     tmp=$(mktemp -d)
     _hy_fixture "$tmp"
-    printf '%s\n' '{"awsAuthRefresh":"__AWS_SSO_REFRESH_PATH__","env":{"P":"__AWS_PROFILE__","S":"__SEARXNG_URL__"},
+    printf '%s\n' '{"env":{"P":"__AWS_PROFILE__","S":"__SEARXNG_URL__"},
         "permissions":{"allow":["A","gone"]},
         "__remove__":{"keys":[["sandbox"]],"entries":{"permissions.allow":["gone"]}}}' >"$tmp/settings.json.tmpl"
     _hy_run "$tmp" --force
     assert_equals 0 "$HY_RC" "hydrate --force succeeds with no settings.json"
     assert_matches 'NEW ' "$HY_OUT" "a missing settings.json is reported NEW"
-    assert_equals '"/fx/refresh.sh"' "$(_hy_q "$tmp" '.awsAuthRefresh')" "placeholders are substituted"
     assert_equals '{"S":"https://searx.test"}' "$(_hy_q "$tmp" '.env')" "an unset placeholder leaves no empty env value"
     assert_equals '["A"]' "$(_hy_q "$tmp" '.permissions.allow')" "__remove__ applies on a fresh clone"
     assert_equals 'false' "$(_hy_q "$tmp" 'has("__remove__")')" "__remove__ is not written on a fresh clone"
@@ -528,8 +523,9 @@ test_hydrate_settings_real_tmpl() {
     printf '%s\n' '{"env":{"API_TIMEOUT_MS":"1200000","AWS_PROFILE":"live-profile",
             "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB":"1"},
         "autoMode":{"environment":["$defaults","Live trusted infrastructure"]},
+        "awsAuthRefresh":"/home/fx/.claude/scripts/aws-sso-refresh.sh",
         "modelOverrides":{"m":"v"},
-        "permissions":{"allow":["Bash(git *)","Bash(local-only *)"]},
+        "permissions":{"allow":["Bash(git *)","Bash(local-only *)","Bash(aws bedrock-runtime *)"]},
         "sandbox":{"enabled":true,"allowedDomains":["pypi.org"]},"enabledPlugins":{"x@live-mkt":true},"model":"sonnet",
         "hooks":{"PostToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"injected"}]}]}}' \
         >"$tmp/settings.json"
@@ -547,7 +543,9 @@ test_hydrate_settings_real_tmpl() {
     # shellcheck disable=SC2016 # $defaults is the literal autoMode token
     assert_equals 'true' "$(_hy_q "$tmp" '.autoMode.allow | length > 1 and .[0] == "$defaults"')" \
         "the tmpl's autoMode.allow reaches a live file that already has an autoMode block"
-    assert_equals '"/fx/refresh.sh"' "$(_hy_q "$tmp" '.awsAuthRefresh')" "awsAuthRefresh stays shared"
+    assert_equals 'false' "$(_hy_q "$tmp" 'has("awsAuthRefresh")')" "the live awsAuthRefresh is removed"
+    assert_equals 'null' "$(_hy_q "$tmp" '.permissions.allow | index("Bash(aws bedrock-runtime *)")')" \
+        "the live bedrock-runtime allow rule is removed"
     assert_equals 'true' "$(_hy_q "$tmp" '.permissions.allow | index("Bash(local-only *)") != null')" \
         "a local-only allow rule is kept"
     assert_equals '"sonnet"' "$(_hy_q "$tmp" '.model')" "a local model choice is kept"
@@ -570,94 +568,22 @@ test_settings_tmpl_env_is_provider_neutral() {
         "$REPO_ROOT/settings.json.tmpl")" "the base template does not remove its own AWS profile"
 }
 
-# _hy_work <dir> <config-line...>: a hydrate fixture holding the real settings.work.json.tmpl, a minimal
-# settings.json.tmpl and a config.env made of the given lines.
-_hy_work() {
-    local d=$1
-    shift
-    _hy_fixture "$d"
-    printf '%s\n' "$@" >"$d/config.env"
-    printf '%s\n' '{"permissions":{"allow":[]}}' >"$d/settings.json.tmpl"
-    cp "$REPO_ROOT/settings.work.json.tmpl" "$d/settings.work.json.tmpl"
-}
-
-# _hy_wq <dir> <filter>: print jq -S -c <filter> over <dir>/settings.work.json, or <missing> when there is none.
-_hy_wq() {
-    if [[ -f "$1/settings.work.json" ]]; then
-        jq -S -c "$2" "$1/settings.work.json"
+# Bedrock is retired: hydrate.sh writes no work layer, and no stale settings.work.json.tmpl revives it.
+test_hydrate_settings_writes_no_work_layer() {
+    local tmp
+    tmp=$(mktemp -d)
+    _hy_fixture "$tmp"
+    printf '%s\n' '{"permissions":{"allow":[]}}' >"$tmp/settings.json.tmpl"
+    printf '%s\n' '{"env":{"AWS_PROFILE":"x"}}' >"$tmp/settings.work.json.tmpl"
+    _hy_run "$tmp" --force
+    assert_equals 0 "$HY_RC" "hydrate --force succeeds beside a stray settings.work.json.tmpl"
+    if [[ -e "$tmp/settings.work.json" ]]; then
+        fail "hydrate writes no settings.work.json" "$tmp/settings.work.json exists"
     else
-        printf '<missing>'
+        pass "hydrate writes no settings.work.json"
     fi
-}
-
-test_hydrate_settings_work_layer() {
-    local tmp
-    tmp=$(mktemp -d)
-    _hy_work "$tmp" 'AWS_PROFILE=work-profile' 'MODEL_OVERRIDE_OPUS_5_5=o55'
-    _hy_run "$tmp" --force
-    assert_equals 0 "$HY_RC" "hydrate --force writes the work layer"
-    assert_equals '{"AWS_PROFILE":"work-profile"}' "$(_hy_wq "$tmp" '.env')" "the work layer carries AWS_PROFILE"
-    assert_equals '{"claude-opus-5-5":"o55"}' "$(_hy_wq "$tmp" '.modelOverrides')" \
-        "the work layer maps Opus 5.5, and only Opus 5.5, to its override"
-    assert_equals '[]' "$(_hy_wq "$tmp" '[.. | strings | select(test("__[A-Z0-9_]+__"))]')" \
-        "every work-layer placeholder is substituted"
-    assert_equals 600 "$(_hy_mode "$tmp/settings.work.json")" "the work layer is mode 0600"
-    _hy_run "$tmp" --force
-    assert_matches "UNCHANGED $tmp/settings.work.json" "$HY_OUT" "a second run leaves the work layer unchanged"
-    printf '%s\n' '{"env":{"AWS_PROFILE":"hand-edit"},"extra":true}' >"$tmp/settings.work.json"
-    _hy_run "$tmp" --force
-    assert_equals '["env","modelOverrides"]' "$(_hy_wq "$tmp" 'keys')" "hydrate is the work layer's only writer"
-    assert_equals '"work-profile"' "$(_hy_wq "$tmp" '.env.AWS_PROFILE')" "a hand edit is overwritten"
+    assert_not_matches 'settings\.work' "$HY_OUT" "hydrate no longer mentions the work layer"
     rm -rf "$tmp"
-}
-
-test_hydrate_settings_work_layer_all_empty() {
-    local tmp
-    tmp=$(mktemp -d)
-    _hy_work "$tmp" 'AWS_PROFILE=' 'MODEL_OVERRIDE_OPUS_5_5='
-    _hy_run "$tmp" --force
-    assert_equals 0 "$HY_RC" "hydrate --force succeeds with every work value empty"
-    assert_equals '{}' "$(_hy_wq "$tmp" '.')" "an all-empty config writes {}"
-    rm -rf "$tmp"
-}
-
-test_hydrate_settings_work_layer_empty_override() {
-    local tmp
-    tmp=$(mktemp -d)
-    _hy_work "$tmp" 'AWS_PROFILE=work-profile' 'MODEL_OVERRIDE_OPUS_5_5='
-    _hy_run "$tmp" --force
-    assert_equals '["env"]' "$(_hy_wq "$tmp" 'keys')" "an empty override value drops the entry and its emptied object"
-    rm -rf "$tmp"
-}
-
-# Retired Opus models stay out of the work layer.
-test_settings_work_tmpl_overrides_only_current_opus() {
-    assert_equals '["claude-opus-5-5"]' "$(jq -c '.modelOverrides | keys' "$REPO_ROOT/settings.work.json.tmpl")" \
-        "settings.work.json.tmpl overrides only Opus 5.5"
-}
-
-test_hydrate_settings_work_layer_preview() {
-    local tmp
-    tmp=$(mktemp -d)
-    _hy_work "$tmp" 'AWS_PROFILE=work-profile'
-    _hy_run "$tmp" --diff
-    assert_equals 0 "$HY_RC" "--diff succeeds with no work layer yet"
-    assert_matches "NEW $tmp/settings.work.json" "$HY_OUT" "--diff reports the work layer NEW"
-    assert_equals '<missing>' "$(_hy_wq "$tmp" '.')" "--diff writes no work layer"
-    rm -rf "$tmp"
-}
-
-test_hydrate_settings_work_layer_ignore_rules() {
-    if git -C "$REPO_ROOT" check-ignore -q -- settings.work.json; then
-        pass "settings.work.json is gitignored"
-    else
-        fail "settings.work.json is gitignored" "no .gitignore rule matches it"
-    fi
-    if git -C "$REPO_ROOT" check-ignore -q -- settings.work.json.tmpl; then
-        fail "settings.work.json.tmpl is tracked" "a .gitignore rule matches it"
-    else
-        pass "settings.work.json.tmpl is tracked"
-    fi
 }
 
 # _hy_pq <dir> <filter>: print jq -S -c <filter> over <dir>/personal/settings.json, or <missing> when there is none.
@@ -770,8 +696,7 @@ test_hydrate_settings_real_personal_overlay() {
     tmp=$(mktemp -d)
     _hy_fixture "$tmp"
     mkdir -p "$tmp/personal"
-    printf '%s\n' 'AWS_SSO_REFRESH_PATH=/fx/refresh.sh' 'AWS_PROFILE=work-profile' 'SEARXNG_URL=https://searx.test' \
-        >"$tmp/config.env"
+    printf '%s\n' 'AWS_PROFILE=work-profile' 'SEARXNG_URL=https://searx.test' >"$tmp/config.env"
     cp "$REPO_ROOT/settings.json.tmpl" "$REPO_ROOT/settings.personal.overlay.json.tmpl" "$tmp/"
     _hy_run "$tmp" --force "CLAUDE_PERSONAL_DIR=$tmp/personal"
     assert_equals 0 "$HY_RC" "the real overlay hydrates over the real tmpl"

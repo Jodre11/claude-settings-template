@@ -3,16 +3,15 @@
 # untracked and gitignored. Each case runs the real scripts under a scratch $HOME whose
 # .claude is a fresh git repo, so neither the live settings.json nor the live git config is touched.
 
-# _sp_fixture <home>: build <home>/.claude as a git repo holding copies of the two scripts and hydrate.sh,
-# a stub aws-sso-refresh.sh, a fixture config.env and a minimal settings.json.tmpl.
+# _sp_fixture <home>: build <home>/.claude as a git repo holding copies of the two scripts and hydrate.sh, a fixture
+# config.env and a minimal settings.json.tmpl.
 _sp_fixture() {
     local c="$1/.claude"
     mkdir -p "$c/scripts"
     git -C "$c" init -q -b main
     cp "$REPO_ROOT/scripts/setup-platform.sh" "$REPO_ROOT/scripts/apply-settings.sh" "$c/scripts/"
     cp "$REPO_ROOT/hydrate.sh" "$c/hydrate.sh"
-    printf '#!/usr/bin/env bash\n' >"$c/scripts/aws-sso-refresh.sh"
-    printf '%s\n' 'AWS_SSO_REFRESH_PATH=' 'AWS_PROFILE=' 'SEARXNG_URL=' >"$c/config.env"
+    printf '%s\n' 'AWS_PROFILE=' 'SEARXNG_URL=' >"$c/config.env"
     printf '%s\n' '{"permissions":{"allow":["A"]}}' >"$c/settings.json.tmpl"
 }
 
@@ -40,11 +39,15 @@ test_setup_platform_untracked_settings_json() {
     home=$(mktemp -d)
     _sp_fixture "$home"
     printf '%s\n' '{"permissions":{"allow":["A"]}}' >"$home/.claude/settings.json"
+    cp "$home/.claude/settings.json" "$home/settings.before"
     _sp_run "$home" setup-platform.sh
     assert_equals 0 "$SP_RC" "setup-platform succeeds on an untracked settings.json"
-    assert_equals "\"$home/.claude/scripts/aws-sso-refresh.sh\"" \
-        "$(jq -c '.awsAuthRefresh' "$home/.claude/settings.json")" \
-        "awsAuthRefresh is the absolute refresh-script path"
+    if cmp -s "$home/settings.before" "$home/.claude/settings.json"; then
+        pass "setup-platform leaves settings.json as it was: it writes no awsAuthRefresh"
+    else
+        fail "setup-platform leaves settings.json as it was: it writes no awsAuthRefresh" "settings.json changed"
+    fi
+    assert_not_matches 'awsAuthRefresh' "$SP_OUT" "setup-platform no longer mentions awsAuthRefresh"
     assert_equals ".githooks" "$(git -C "$home/.claude" config --local --get core.hooksPath || true)" \
         "core.hooksPath is set"
     assert_equals "" "$(git -C "$home/.claude" ls-files settings.json)" "settings.json is still untracked"
@@ -59,8 +62,7 @@ test_apply_settings_untracked_settings_json() {
     assert_equals 0 "$SP_RC" "apply-settings succeeds on a clone with no settings.json"
     assert_equals '["A"]' "$(jq -c '.permissions.allow' "$home/.claude/settings.json" 2>/dev/null || true)" \
         "apply-settings hydrates settings.json from the tmpl"
-    assert_equals "\"$home/.claude/scripts/aws-sso-refresh.sh\"" \
-        "$(jq -c '.awsAuthRefresh' "$home/.claude/settings.json" 2>/dev/null || true)" \
+    assert_equals ".githooks" "$(git -C "$home/.claude" config --local --get core.hooksPath || true)" \
         "apply-settings then runs setup-platform"
     rm -rf "$home"
 }
@@ -160,7 +162,7 @@ test_setup_platform_refuses_a_blocked_personal_link() {
     else
         pass "no link is made when any path is taken"
     fi
-    assert_equals "\"$home/.claude/scripts/aws-sso-refresh.sh\"" \
-        "$(jq -c '.awsAuthRefresh' "$home/.claude/settings.json")" "the earlier steps still ran"
+    assert_equals ".githooks" "$(git -C "$home/.claude" config --local --get core.hooksPath || true)" \
+        "the earlier steps still ran"
     rm -rf "$home"
 }

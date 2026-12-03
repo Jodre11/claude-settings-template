@@ -163,30 +163,16 @@ rl7_pct=${FIELDS[15]}
 rl7_reset=${FIELDS[16]}
 
 # ── Model tier and label ──
-# Bedrock inference-profile ARNs are opaque, so the tier falls back to comparing
-# against the ANTHROPIC_DEFAULT_*_MODEL vars that select them.
 case "$model_id" in
     *opus*)   tier=Opus ;;
     *sonnet*) tier=Sonnet ;;
     *haiku*)  tier=Haiku ;;
     *fable*)  tier=Fable ;;
     *mythos*) tier=Mythos ;;
-    *)
-        if [[ -n "${ANTHROPIC_DEFAULT_OPUS_MODEL:-}" && "$model_id" == "${ANTHROPIC_DEFAULT_OPUS_MODEL}" ]]; then
-            tier=Opus
-        elif [[ -n "${ANTHROPIC_DEFAULT_SONNET_MODEL:-}" && "$model_id" == "${ANTHROPIC_DEFAULT_SONNET_MODEL}" ]]; then
-            tier=Sonnet
-        elif [[ -n "${ANTHROPIC_DEFAULT_HAIKU_MODEL:-}" && "$model_id" == "${ANTHROPIC_DEFAULT_HAIKU_MODEL}" ]]; then
-            tier=Haiku
-        else
-            tier=unknown
-        fi
-        ;;
+    *)        tier=unknown ;;
 esac
 
-# display_name is the raw inference-profile ARN until the first API call
-# completes on Bedrock, so it is only trusted when it does not look like one.
-if [[ -n "$model_name" && "$model_name" != arn:* ]]; then
+if [[ -n "$model_name" ]]; then
     model_label="$model_name"
 else
     model_label="$tier"
@@ -370,8 +356,8 @@ add_seg() {
     seg_plain+=("$2")
 }
 
-# Quota meters exist only on a Claude.ai subscription; on Bedrock rate_limits
-# is null, so both segments drop out entirely.
+# Quota meters exist only on a Claude.ai subscription; where rate_limits is
+# null, both segments drop out entirely.
 if [[ -n "$rl5_pct" || -n "$rl7_pct" ]]; then
     now=$(date +%s)
 fi
