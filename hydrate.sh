@@ -5,6 +5,8 @@
 #   - permissions.allow / ask / deny, autoMode.allow, enabledMcpjsonServers: union, existing entries first
 #   - env: union, existing wins; null and empty-string values are dropped from both sides first, and an env left
 #     empty is not written
+#   - enabledPlugins, extraKnownMarketplaces: merged key by key, existing wins, so a plugin or marketplace added to
+#     the template reaches an existing file and a toggle made on the machine is kept
 #   - permissions' and autoMode's other keys (autoMode.environment stays machine-local) and every other top-level
 #     key: existing wins, the template fills gaps. A null top-level value in the existing file counts as a gap:
 #     delete a key through __remove__, not by nulling it
@@ -209,6 +211,10 @@ def checked_remove:
   else .autoMode = (($tmpl.autoMode // {}) + ($existing.autoMode // {}))
   end
 | union_at(["autoMode", "allow"]; $tmpl; $existing)
+| reduce ("enabledPlugins", "extraKnownMarketplaces") as $k (.;
+    if $tmpl[$k] == null and $existing[$k] == null then .
+    else .[$k] = (($tmpl[$k] // {}) + ($existing[$k] // {}))
+    end)
 | union_at(["enabledMcpjsonServers"]; $tmpl; $existing)
 | .hooks = ($tmpl.hooks // $existing.hooks)
 | delpaths($rm.keys // [])

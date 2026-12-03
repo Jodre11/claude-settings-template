@@ -146,6 +146,34 @@ test_hydrate_settings_unions_automode() {
     rm -rf "$tmp"
 }
 
+# enabledPlugins and extraKnownMarketplaces merge key by key: a plugin or marketplace new in the template reaches an
+# existing file, a toggle made on the machine wins, and __remove__ can drop one.
+test_hydrate_settings_merges_plugin_maps() {
+    local tmp
+    tmp=$(mktemp -d)
+    _hy_fixture "$tmp"
+    printf '%s\n' '{"enabledPlugins":{"a@m":true,"b@m":true,"new@m":true,"gone@m":true},
+        "extraKnownMarketplaces":{"m":{"source":{"source":"github","repo":"o/m"}},"n":{"source":{"source":"github","repo":"o/n"}}},
+        "__remove__":{"keys":[["enabledPlugins","gone@m"]]}}' >"$tmp/settings.json.tmpl"
+    printf '%s\n' '{"enabledPlugins":{"a@m":true,"b@m":false,"local@x":true,"gone@m":true},
+        "extraKnownMarketplaces":{"m":{"source":{"source":"directory","path":"/dev/m"}}}}' >"$tmp/settings.json"
+    _hy_run "$tmp" --force
+    assert_equals 0 "$HY_RC" "hydrate --force succeeds with plugin maps on both sides"
+    assert_equals '{"a@m":true,"b@m":false,"local@x":true,"new@m":true}' "$(_hy_q "$tmp" '.enabledPlugins')" \
+        "enabledPlugins: new tmpl plugin arrives, machine toggle and local plugin kept, __remove__ applied"
+    assert_equals '["m","n"]' "$(_hy_q "$tmp" '.extraKnownMarketplaces | keys')" \
+        "extraKnownMarketplaces: a new tmpl marketplace arrives"
+    assert_equals '"directory"' "$(_hy_q "$tmp" '.extraKnownMarketplaces.m.source.source')" \
+        "extraKnownMarketplaces: the existing entry wins whole"
+
+    printf '%s\n' '{"permissions":{"allow":["A"]}}' >"$tmp/settings.json.tmpl"
+    printf '%s\n' '{"permissions":{"allow":["A"]}}' >"$tmp/settings.json"
+    _hy_run "$tmp" --force
+    assert_equals 'false' "$(_hy_q "$tmp" 'has("enabledPlugins") or has("extraKnownMarketplaces")')" \
+        "no plugin maps on either side: none is written"
+    rm -rf "$tmp"
+}
+
 test_hydrate_settings_remove_channel() {
     local tmp
     tmp=$(mktemp -d)
@@ -549,7 +577,10 @@ test_hydrate_settings_real_tmpl() {
     assert_equals 'true' "$(_hy_q "$tmp" '.permissions.allow | index("Bash(local-only *)") != null')" \
         "a local-only allow rule is kept"
     assert_equals '"sonnet"' "$(_hy_q "$tmp" '.model')" "a local model choice is kept"
-    assert_equals '{"x@live-mkt":true}' "$(_hy_q "$tmp" '.enabledPlugins')" "local plugin state is kept"
+    assert_equals 'true' "$(_hy_q "$tmp" '.enabledPlugins["x@live-mkt"]')" "local plugin state is kept"
+    # shellcheck disable=SC2016 # $t is a jq variable
+    assert_equals 'true' "$(jq --argjson t "$(jq -c '.enabledPlugins | keys' "$REPO_ROOT/settings.json.tmpl")" \
+        '.enabledPlugins | keys | contains($t)' "$tmp/settings.json")" "the tmpl's plugins reach a live file"
     assert_equals '0' "$(_hy_q "$tmp" '[.hooks | .. | strings | select(. == "injected")] | length')" \
         "an injected local hook is dropped"
     rm -rf "$tmp"
