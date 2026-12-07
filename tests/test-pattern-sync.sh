@@ -165,7 +165,7 @@ check_allowlists() {
         fail "use targetRules, not target_rules"
     fi
     while IFS= read -r id; do
-        if ! printf '%s\n' "${rule_ids[@]}" | grep -q -x -F "$id"; then
+        if ! grep -q -x -F "$id" <<< "$(printf '%s\n' "${rule_ids[@]}")"; then
             fail "targetRules names an unknown rule: $id"
         fi
     done < <(awk '/^targetRules = \[/ { s = $0; while (s !~ /\]/ && (getline l) > 0) s = s l; print s }' \

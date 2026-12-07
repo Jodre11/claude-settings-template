@@ -33,7 +33,7 @@ git_dir=$(git rev-parse --absolute-git-dir)
 
 # is_named_remote <name>: return 0 when <name> is a configured remote rather than a URL.
 is_named_remote() {
-    git remote | grep -q -x -F -- "$1"
+    grep -q -x -F -- "$1" <<< "$(git remote)"
 }
 
 # set_range <local-sha> <remote-sha>: set range to the rev-list arguments naming the commits this push publishes, and
