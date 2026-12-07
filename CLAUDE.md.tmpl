@@ -153,28 +153,32 @@ Keep the housekeeping focused — don't silently include unrelated refactors.
   `SendMessage` to main — subagents otherwise go idle without ever reporting back
 
 ## Bash
-- A `;`, `&&`, `||` or newline list of independent commands is allowed; it must not hold
-  a `cd`, an assignment, another state change or a comment, and a recursive search
-  (`grep -r`, `git grep`) may follow only read-only commands. Otherwise run each command
-  as a separate Bash call
-- Never use command substitution (`$(...)`, backticks) — capture output from one Bash call and pass it to the next
-- Never use subshells or grouping (`(...)`, `{ ...; }`) — use separate Bash calls
-- Prefer dedicated tools or separate Bash calls over piping (`|`) where possible
-- Prefer dedicated tools or separate Bash calls over redirection (`>`, `>>`) where possible; `2>&1` is acceptable when capturing stderr
-- **Carve-out:** the `git commit -m "$(cat <<'EOF' … EOF\n)"` HEREDOC is permitted — it
-  carries a literal multi-line commit message that the rules above would otherwise force
-  into a clumsy temp-file handoff. A second carve-out writes a file from a heredoc: one
-  stage, `cat > <file> <<'EOF'` (or `>>`) or `tee [-a] <file> <<'EOF'`, with a quoted
-  delimiter and nothing after the closing `EOF` line; its body is text and never runs.
-  A third feeds Python a program: `python3 - <<'EOF'`, with a quoted delimiter and
-  nothing after the closing line; `bash-guard.sh` reads its body as text and
-  `secret-bash-guard.sh` screens it as `python3 -c` code. A heredoc may end a list,
-  never start or sit inside one.
-  These are the only three exemptions `bash-guard.sh` recognises. The commit carve-out
-  applies only when the words before `-m` are plain (no quotes, `$` or other shell
-  syntax) and the message holds no backquote, `$'` or stray closing parenthesis (a
-  `1)` list marker); otherwise use `git commit -F <file>`. For PR bodies always use
-  `gh ... --body-file <path>` (write the body to `${CLAUDE_TEMP_DIR}/pr-body.md` first).
+
+**Enforced.** `bash-guard.sh` and `secret-bash-guard.sh` deny these outright. Plan around them; do not try a variant.
+- No command or process substitution (`$(...)`, backticks, `<(...)`, `>(...)`), inside double quotes too. Capture
+  output in one Bash call and pass it to the next.
+- No subshells or grouping (`(...)`, `{ ...; }`), no `for`, `while` or `until` loops, no `case`, no lone `&`. Put
+  logic in a script under `$CLAUDE_TEMP_DIR` and run it with `bash <file>`, or use a `python3 -` heredoc; use
+  `run_in_background` instead of `&`.
+- A `;`, `&&`, `||` or newline list holds only independent commands: no `cd`, assignment, other state change or
+  comment. A part that reads the tree beyond its named files (`grep -r`, `git grep`, a glob, a `python3 -` heredoc)
+  may follow only parts the guard knows are read-only (`ls`, `cat`, `grep`, `git status`/`log`/`diff`; not `sed`,
+  `chmod` or a write); otherwise give it its own call.
+- Temp writes go under `$CLAUDE_TEMP_DIR` only, never `$TMPDIR`, `/var/folders/` or bare `/tmp/`. A command that
+  merely names those paths, even inside a heredoc body, is denied too.
+- Heredocs: exactly three forms are exempt, each only as the last part of a command (a heredoc may end a list, never
+  start or sit inside one). (1) `git commit -m "$(cat <<'EOF' … EOF\n)"`, only when the words before `-m` are plain
+  (no quotes, `$` or other shell syntax) and the message holds no backquote, `$'` or stray closing parenthesis (a
+  `1)` list marker); otherwise `git commit -F <file>`. (2) One stage writing a file, `cat > <file> <<'EOF'` (or `>>`)
+  or `tee [-a] <file> <<'EOF'`, quoted delimiter, nothing after the closing line; the body is text and never runs.
+  (3) `python3 - <<'EOF'`, quoted delimiter, nothing after the closing line; `bash-guard.sh` reads its body as text
+  and `secret-bash-guard.sh` screens it as `python3 -c` code.
+
+**Preferred.** Not enforced; use judgement.
+- Prefer the dedicated tools (Read, Edit, Write, Grep) to shell equivalents.
+- Prefer separate calls to pipes (`|`) and to redirection (`>`, `>>`); `2>&1` is fine for capturing stderr.
+- For PR bodies use `gh ... --body-file <path>`, writing the body to `${CLAUDE_TEMP_DIR}/pr-body.md` first.
+
 - These Bash rules are load-bearing, not stylistic: `list_check` in `hooks/_lib.sh` is
   the list contract that both `bash-guard.sh` and `secret-bash-guard.sh` enforce, and
   `hooks/secret-bash-guard.sh` and the code-review-suite plugin's `reviewer-guard.sh`
