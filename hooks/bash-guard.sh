@@ -93,6 +93,17 @@ list_check "$checked"
 # unconditional /var/folders/ block below — otherwise the worktree is unusable and teardown
 # falls back to an in-place delete. They still fall through to the syntax checks. Any other
 # /var/folders/ or $TMPDIR reference remains blocked.
+#
+# Carve-out: `claude plugin eval --keep-temp` keeps each run's folder at /tmp/e-XXXXXX (/private/tmp/ on macOS),
+# whatever TMPDIR says, and seals parts of it with mode 000. A part that is only chmod or rm, and whose every temp
+# path is one of those folders, may unseal or remove them. Reads are allowed by the read-only arm below anyway.
+eval_keep_only() {
+    local rest="$1" re='(^|[^[:alnum:]._~/-])(/private)?/tmp/e-[[:alnum:]]{6}(/[^[:space:]]*)?([[:space:]]|$)'
+    while [[ "$rest" =~ $re ]]; do
+        rest="${rest/"${BASH_REMATCH[0]}"/${BASH_REMATCH[1]} }"
+    done
+    ! mentions_temp_path "$rest"
+}
 ro_re='^(cat|ls|head|tail|wc|file|stat|diff|less|more|grep|rg|find|readlink)[[:space:]]'
 temp_write_msg="TEMP DIRECTORY VIOLATION: Use \$CLAUDE_TEMP_DIR for writing to temp."
 temp_write_msg+=" See CLAUDE.md 'Temporary Files' section."
@@ -103,6 +114,9 @@ for part in ${LIST_PART_TEXT[@]+"${LIST_PART_TEXT[@]}"}; do
         part+=$'\n'"$SCRIPT_HEREDOC_BODY"
     fi
     if ! mentions_temp_path "$part" || cmd_mentions_review_worktree "$part"; then
+        continue
+    fi
+    if [[ "$part" =~ ^(chmod|rm)[[:space:]] ]] && eval_keep_only "$part"; then
         continue
     fi
     ro=0

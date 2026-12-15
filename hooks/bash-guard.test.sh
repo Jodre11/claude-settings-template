@@ -742,7 +742,21 @@ t_lists() {
     done
 }
 
+# The carve-out for `claude plugin eval --keep-temp` folders: chmod and rm of /tmp/e-XXXXXX only.
+t_eval_keep() {
+    expect_verdict ALLOW "chmod of eval-kept folders allowed" \
+        'chmod 700 /private/tmp/e-NYr0f2 /private/tmp/e-NYr0f2/sealed'
+    expect_verdict ALLOW "rm of an eval-kept folder allowed" 'rm -rf /tmp/e-AbC123'
+    expect_verdict DENY "an eval-kept folder doesn't license another /tmp/ path" \
+        'rm -rf /private/tmp/e-NYr0f2 /private/tmp/other'
+    expect_verdict DENY "only chmod and rm are covered" 'cp foo /private/tmp/e-NYr0f2/bar'
+    expect_verdict DENY "a name that isn't the runner's pattern stays denied" 'rm -rf /tmp/e-toolongname'
+    expect_verdict DENY "a later part writing to /tmp/ is still denied" \
+        'chmod 700 /tmp/e-NYr0f2; cp foo /tmp/bar'
+}
+
 t1; t2; t3; t4; t5; t6; t7; t8; t9; t10; t11; t12; t13; t14; t15
+t_eval_keep
 t_heredoc; t_scanner; t_paren_messages; t_backstop; t_scan_fails_closed; t_scan_size_bound; t_heredoc_size_bound
 t_text_heredoc_token_bound
 t_heredoc_generated
