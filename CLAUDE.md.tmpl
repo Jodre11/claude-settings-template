@@ -43,8 +43,7 @@ If genuinely ambiguous, ask.
 ## Code Style
 - Indentation: 4 spaces
 - Max line length: 120 characters
-- Comments: a brief summary doc comment on public/exported APIs; elsewhere only a non-obvious why. This overrides
-  the harness's no-comments default for public APIs only.
+- Comments: a brief summary doc comment on public/exported APIs; elsewhere only a non-obvious why.
 - When creating a new repository, add `.gitignore` (build artefacts, IDE files), `.gitattributes` (line endings) and
   `.editorconfig`.
 
@@ -66,7 +65,7 @@ If genuinely ambiguous, ask.
   ```
 
 ## Communication
-- Be terse, formal, direct
+- Be formal and direct
 - I am an experienced expert software engineer
 
 ## Behaviour
@@ -97,8 +96,8 @@ If genuinely ambiguous, ask.
 Applies to anything a person other than me reads in conversation: PR and review replies, issue comments, Teams and
 Slack messages. Not to documents (PR descriptions, issue bodies, design docs), which keep their own rules.
 
-- Size the reply to the question. A one-line question gets one to three sentences; aim under 80 words. If it needs
-  more, show me the draft and say why before posting.
+- Size the reply to the question and keep only what the reader needs to act. If a short question needs a long reply,
+  show me the draft and say why before posting.
 - The first sentence answers what was asked: the decision, who made it, yes or no. Context follows only if needed.
 - Answer only the question asked. Link the design doc or PR for the reasoning instead of restating it; one link,
   maybe two.
@@ -134,8 +133,8 @@ Keep the housekeeping focused — don't silently include unrelated refactors.
 - Clean up your temp files when no longer needed.
 
 ## Background work
-- Run long Bash commands and agent dispatches that don't gate the next step with `run_in_background: true`; you are
-  notified on completion.
+- Run long Bash commands that don't gate the next step with `run_in_background: true`; you are notified on
+  completion.
 
 ## Agents
 - Always set the `name` parameter when dispatching agents via the Agent tool
